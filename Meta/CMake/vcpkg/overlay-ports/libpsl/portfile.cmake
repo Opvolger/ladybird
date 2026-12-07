@@ -27,6 +27,13 @@ if(RUNTIME_OPTIONS STREQUAL "")
     message(FATAL_ERROR "At least one of libidn2 and libicu should be selected.")
 endif()
 
+# libpsl's meson.build asks for a C compiler for the build machine, which vcpkg's native file (none.txt) makes
+# unusable when cross-compiling.
+if(VCPKG_CROSSCOMPILING AND NOT VCPKG_TARGET_IS_WINDOWS)
+    set(VCPKG_MESON_NATIVE_FILE "${CURRENT_BUILDTREES_DIR}/meson-native-build-cc.txt")
+    file(WRITE "${VCPKG_MESON_NATIVE_FILE}" "[binaries]\nc = ['cc']\ncpp = ['c++']\nar = ['ar']\n")
+endif()
+
 vcpkg_configure_meson(
     SOURCE_PATH "${SOURCE_PATH}"
     OPTIONS

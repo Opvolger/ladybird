@@ -262,7 +262,7 @@ if (APPLE OR LINUX)
         set(ARG_CRATE_NAME "rust_crash_report_${panic_strategy}")
         add_custom_command(OUTPUT "${rust_test_library}"
             COMMAND ${CMAKE_COMMAND} -E env "CARGO_PKG_NAME=${ARG_CRATE_NAME}"
-                ${RUST_RUSTC} --edition=2024 --crate-type=staticlib --crate-name=${ARG_CRATE_NAME}
+                ${RUST_RUSTC} --edition=2024 --target=${RUST_TARGET_TRIPLE} --crate-type=staticlib --crate-name=${ARG_CRATE_NAME}
                 -Cpanic=${panic_strategy} -Cdebuginfo=1
                 "${CMAKE_CURRENT_SOURCE_DIR}/RustCrashReport.rs" -o "${rust_test_library}"
             DEPENDS RustCrashReport.rs "${LADYBIRD_SOURCE_DIR}/Libraries/RustPanic.rs"

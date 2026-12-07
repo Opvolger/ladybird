@@ -16,6 +16,7 @@ pub(crate) mod finalize_support;
 pub(crate) mod ir;
 pub(crate) mod machine_verify;
 pub(crate) mod registers;
+pub(crate) mod riscv64;
 pub(crate) mod selection;
 pub(crate) mod spill;
 pub(crate) mod verify;

@@ -330,10 +330,12 @@ pub(crate) trait Backend: Sync {
 
 pub(crate) struct X86_64Backend;
 pub(crate) struct Aarch64Backend;
+pub(crate) struct Riscv64Backend;
 
 pub(crate) fn backend_for(architecture: crate::Architecture) -> &'static dyn Backend {
     match architecture {
         crate::Architecture::X86_64 => &X86_64Backend,
         crate::Architecture::Aarch64 => &Aarch64Backend,
+        crate::Architecture::Riscv64 => &Riscv64Backend,
     }
 }

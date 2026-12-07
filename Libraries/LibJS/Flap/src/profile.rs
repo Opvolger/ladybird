@@ -122,7 +122,7 @@ impl Profile {
                 SizeOfExecutionContext,
                 CanonicalNanBits,
             ],
-            (Self::JavaScript, Architecture::Aarch64) => &[
+            (Self::JavaScript, Architecture::Aarch64 | Architecture::Riscv64) => &[
                 Int32Tag,
                 BooleanTag,
                 SlowPathContinuationBit,

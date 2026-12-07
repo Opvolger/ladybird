@@ -63,7 +63,7 @@ pub(crate) use crate::intrinsic::{
 };
 use crate::target::ir::Operand;
 use crate::target::registers::{PhysicalRegister, RegisterClass, aarch64, x86_64};
-use crate::target::{aarch64 as aarch64_target, x86_64 as x86_64_target};
+use crate::target::{aarch64 as aarch64_target, riscv64 as riscv64_target, x86_64 as x86_64_target};
 
 /// An architecture-selected target instruction.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -76,6 +76,7 @@ pub(crate) struct SelectedOpcode {
 pub(crate) enum ArchitectureOpcode {
     X86_64(x86_64_target::Opcode),
     Aarch64(aarch64_target::Opcode),
+    Riscv64(riscv64_target::Opcode),
 }
 
 impl ArchitectureOpcode {
@@ -83,6 +84,7 @@ impl ArchitectureOpcode {
         match self {
             Self::X86_64(_) => Architecture::X86_64,
             Self::Aarch64(_) => Architecture::Aarch64,
+            Self::Riscv64(_) => Architecture::Riscv64,
         }
     }
 
@@ -96,6 +98,13 @@ impl ArchitectureOpcode {
     pub(crate) fn aarch64(self) -> aarch64_target::Opcode {
         let Self::Aarch64(opcode) = self else {
             unreachable!("expected an AArch64 opcode")
+        };
+        opcode
+    }
+
+    pub(crate) fn riscv64(self) -> riscv64_target::Opcode {
+        let Self::Riscv64(opcode) = self else {
+            unreachable!("expected a RISC-V opcode")
         };
         opcode
     }
@@ -214,6 +223,9 @@ impl Operation {
                 Architecture::Aarch64 => {
                     ArchitectureOpcode::Aarch64(aarch64_target::Opcode::select_for_operands(operation, operands))
                 }
+                Architecture::Riscv64 => {
+                    ArchitectureOpcode::Riscv64(riscv64_target::Opcode::select_for_operands(operation, operands))
+                }
             },
         }
     }
@@ -230,6 +242,7 @@ impl SelectedOpcode {
             opcode: match architecture {
                 Architecture::X86_64 => ArchitectureOpcode::X86_64(x86_64_target::Opcode::select(operation)),
                 Architecture::Aarch64 => ArchitectureOpcode::Aarch64(aarch64_target::Opcode::select(operation)),
+                Architecture::Riscv64 => ArchitectureOpcode::Riscv64(riscv64_target::Opcode::select(operation)),
             },
         }
     }
@@ -653,10 +666,14 @@ impl InstructionDescription {
     }
 
     /// Look up the per-arch spec for this instruction.
+    ///
+    /// RISC-V has the same register footprint as AArch64: its backend expands every operation with the same
+    /// operands, so its specification is the AArch64 one with each register replaced by its RISC-V counterpart.
     pub(crate) fn arch(&self, arch: Architecture) -> &ArchSpec {
         match arch {
             Architecture::X86_64 => &self.x86_64,
             Architecture::Aarch64 => &self.aarch64,
+            Architecture::Riscv64 => riscv64_arch_spec(&self.aarch64),
         }
     }
 
@@ -1182,6 +1199,69 @@ fn lookup_operation(operation: Operation) -> &'static InstructionDescription {
             unreachable!("narrow zero branches are unsupported")
         }
         Operation::Branch(BranchOperation::Bits { .. }) => unreachable!("unsupported branch-bits width"),
+    }
+}
+
+/// The RISC-V specification that corresponds to an AArch64 one. Specifications are few and live for the whole
+/// compilation, so each mapped one is built once and kept.
+fn riscv64_arch_spec(aarch64: &ArchSpec) -> &'static ArchSpec {
+    use crate::hash::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    fn map_registers(registers: &'static [PhysicalRegister]) -> &'static [PhysicalRegister] {
+        if registers.is_empty() {
+            return &[];
+        }
+        Box::leak(
+            registers
+                .iter()
+                .map(|register| crate::target::registers::riscv64::from_aarch64(*register))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        )
+    }
+
+    static CACHE: OnceLock<Mutex<HashMap<ArchSpecKey, &'static ArchSpec>>> = OnceLock::new();
+    let key = ArchSpecKey(*aarch64);
+    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap();
+    cache.entry(key).or_insert_with(|| {
+        let fixed_operands: &'static [(usize, PhysicalRegister)] = if aarch64.fixed_operands.is_empty() {
+            &[]
+        } else {
+            Box::leak(
+                aarch64
+                    .fixed_operands
+                    .iter()
+                    .map(|(index, register)| (*index, crate::target::registers::riscv64::from_aarch64(*register)))
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            )
+        };
+        Box::leak(Box::new(ArchSpec {
+            implicit_inputs: map_registers(aarch64.implicit_inputs),
+            implicit_outputs: map_registers(aarch64.implicit_outputs),
+            fixed_operands,
+            selected_variadic_operands: aarch64.selected_variadic_operands,
+            trailing_scratch_registers: map_registers(aarch64.trailing_scratch_registers),
+            scratch_registers_before_trailing_operands: map_registers(
+                aarch64.scratch_registers_before_trailing_operands,
+            ),
+        }))
+    })
+}
+
+#[derive(PartialEq, Eq)]
+struct ArchSpecKey(ArchSpec);
+
+impl std::hash::Hash for ArchSpecKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let spec = &self.0;
+        spec.implicit_inputs.hash(state);
+        spec.implicit_outputs.hash(state);
+        spec.fixed_operands.hash(state);
+        spec.selected_variadic_operands.hash(state);
+        spec.trailing_scratch_registers.hash(state);
+        spec.scratch_registers_before_trailing_operands.hash(state);
     }
 }
 

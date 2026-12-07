@@ -154,6 +154,11 @@ elseif (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 
     # FIXME: This warning seems useful but has too many false positives with GCC 13.
     add_cxx_only_compile_options(-Wno-dangling-reference)
+
+    # GCC 14 reports false positives in AK::Vector's accessors when T is a reference type.
+    if (CMAKE_CXX_COMPILER_VERSION VERSION_LESS 15)
+        add_cxx_compile_options(-Wno-dangling-pointer)
+    endif()
 elseif (MSVC)
     # Warning options and defines
     add_cxx_compile_options(/W4)

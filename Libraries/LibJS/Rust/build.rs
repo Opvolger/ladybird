@@ -83,6 +83,7 @@ fn target() -> Target {
     let architecture = match architecture.as_str() {
         "x86_64" => flapc::Architecture::X86_64,
         "aarch64" => flapc::Architecture::Aarch64,
+        "riscv64" => flapc::Architecture::Riscv64,
         other => panic!("the interpreter does not support {other}"),
     };
     let is_apple = os == "macos" || os == "ios";
@@ -122,8 +123,12 @@ fn main() {
     let address_sanitizer = env::var_os("CARGO_FEATURE_ADDRESS_SANITIZER").is_some();
     let configuration = layout_table::LayoutConfiguration {
         heap_region_offset_mask: HEAP_REGION_SIZE - 1,
-        // Mirrors GC::PrimitiveStorage::default_cage_size.
-        primitive_storage_cage_offset_mask: 4 * TIB - 1,
+        // Mirrors GC::PrimitiveStorage::default_cage_size, which is smaller on RISC-V's 39-bit address spaces.
+        primitive_storage_cage_offset_mask: if target.architecture == flapc::Architecture::Riscv64 {
+            16 * GIB - 1
+        } else {
+            4 * TIB - 1
+        },
         // Instrumented frames need more room before the stack is considered exhausted.
         vm_stack_space_limit: if address_sanitizer { 96 * KIB } else { 32 * KIB },
     };

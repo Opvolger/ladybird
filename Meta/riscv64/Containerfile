@@ -1,0 +1,45 @@
+# Cross-compile environment for riscv64 Linux (Debian 13 "trixie" boards), run on an x86_64 host.
+# Same Debian release as the boards, so the binaries link against the library sonames installed there.
+#
+#   podman build -t ladybird-riscv64 -f Meta/riscv64/Containerfile Meta/riscv64
+FROM docker.io/library/debian:trixie
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Host tools (for vcpkg's x64 host triplet and the build itself), the riscv64 cross compiler, and
+# development packages of system libraries that vcpkg's ports (Qt's xcb/wayland/egl, Vulkan, VA-API,
+# audio) expect from the system. The X11/GL packages are needed for both architectures: vcpkg also builds
+# qtbase for the x64 host triplet (for moc, rcc, ...) with its default Linux features (xcb, egl, opengl).
+ARG XGL_PKGS="libgl-dev libopengl-dev libglx-dev libegl-dev libgles-dev libdrm-dev libgbm-dev libvulkan-dev \
+    libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+    libx11-dev libx11-xcb-dev libxext-dev libxfixes-dev libxi-dev libxrender-dev libsm-dev libice-dev \
+    libxcb1-dev libxcb-cursor-dev libxcb-glx0-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+    libxcb-randr0-dev libxcb-render0-dev libxcb-render-util0-dev libxcb-shape0-dev libxcb-shm0-dev \
+    libxcb-sync-dev libxcb-util-dev libxcb-xfixes0-dev libxcb-xinerama0-dev libxcb-xinput-dev libxcb-xkb-dev"
+ARG RISCV64_ONLY_PKGS="libc6-dev libstdc++-14-dev libva-dev libpulse-dev libpipewire-0.3-dev libncurses-dev"
+RUN dpkg --add-architecture riscv64 \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+    build-essential crossbuild-essential-riscv64 \
+    autoconf autoconf-archive automake bison ca-certificates ccache cmake curl file flex git glslang-tools \
+    gperf libltdl-dev libtool nasm ninja-build patchelf perl pkg-config python3 python3-venv python3-jinja2 tar \
+    unzip xz-utils zip libwayland-bin \
+    $XGL_PKGS \
+    $(for p in $XGL_PKGS $RISCV64_ONLY_PKGS; do echo $p:riscv64; done) \
+ && rm -rf /var/lib/apt/lists/*
+
+# Rust, pinned like rust-toolchain.toml, with the riscv64 standard library.
+ENV RUSTUP_HOME=/opt/rustup \
+    PATH=/opt/cargo/bin:$PATH
+RUN curl -sSf https://sh.rustup.rs | CARGO_HOME=/opt/cargo sh -s -- -y --no-modify-path --profile minimal \
+        --default-toolchain 1.98.0 --component rustfmt,clippy \
+ && CARGO_HOME=/opt/cargo rustup target add --toolchain 1.98.0 riscv64gc-unknown-linux-gnu \
+ && chmod -R a+rwX /opt/rustup /opt/cargo
+
+# Cargo: link riscv64 binaries and build C code in crates with the cross compiler.
+ENV CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_GNU_LINKER=riscv64-linux-gnu-gcc \
+    CC_riscv64gc_unknown_linux_gnu=riscv64-linux-gnu-gcc \
+    CXX_riscv64gc_unknown_linux_gnu=riscv64-linux-gnu-g++ \
+    AR_riscv64gc_unknown_linux_gnu=riscv64-linux-gnu-ar
+
+WORKDIR /src

@@ -73,6 +73,9 @@ impl PhysicalRegister {
     }
 
     pub(crate) fn word_name(self) -> String {
+        if self.architecture == Architecture::Riscv64 {
+            return self.name.to_string();
+        }
         if self.architecture == Architecture::Aarch64 {
             return match self.name {
                 "sp" => "wsp".to_string(),
@@ -88,6 +91,9 @@ impl PhysicalRegister {
     }
 
     pub(crate) fn single_name(self) -> String {
+        if self.architecture == Architecture::Riscv64 {
+            return self.name.to_string();
+        }
         format!("s{}", self.number)
     }
 
@@ -95,13 +101,13 @@ impl PhysicalRegister {
     pub(crate) fn quad_name(self) -> String {
         match self.architecture {
             Architecture::Aarch64 => format!("q{}", self.number),
-            Architecture::X86_64 => self.name.to_string(),
+            Architecture::X86_64 | Architecture::Riscv64 => self.name.to_string(),
         }
     }
 
     pub(crate) fn integer_name(self, width: IntegerWidth) -> String {
         match (self.architecture, width) {
-            (_, IntegerWidth::U64) => self.as_str().to_string(),
+            (_, IntegerWidth::U64) | (Architecture::Riscv64, _) => self.as_str().to_string(),
             (Architecture::Aarch64, _) | (_, IntegerWidth::U32) => self.word_name(),
             (_, IntegerWidth::U16) => self.half_word_name(),
             (_, IntegerWidth::U8) => self.byte_name(),
@@ -239,6 +245,126 @@ pub(crate) mod aarch64 {
         D17 = fpr("d17", 17);
         D18 = fpr("d18", 18);
         D19 = fpr("d19", 19);
+    }
+}
+
+pub(crate) mod riscv64 {
+    use super::{PhysicalRegister, RegisterClass};
+    use crate::Architecture;
+
+    const fn gpr(name: &'static str, number: u8) -> PhysicalRegister {
+        PhysicalRegister::new(Architecture::Riscv64, RegisterClass::GeneralPurpose, name, number, 0)
+    }
+
+    const fn fpr(name: &'static str, number: u8) -> PhysicalRegister {
+        PhysicalRegister::new(Architecture::Riscv64, RegisterClass::FloatingPoint, name, number, 0)
+    }
+
+    define_registers! {
+        ZERO = gpr("zero", 0);
+        RA = gpr("ra", 1);
+        SP = gpr("sp", 2);
+        T0 = gpr("t0", 5);
+        T1 = gpr("t1", 6);
+        T2 = gpr("t2", 7);
+        S0 = gpr("s0", 8);
+        S1 = gpr("s1", 9);
+        A0 = gpr("a0", 10);
+        A1 = gpr("a1", 11);
+        A2 = gpr("a2", 12);
+        A3 = gpr("a3", 13);
+        A4 = gpr("a4", 14);
+        A5 = gpr("a5", 15);
+        A6 = gpr("a6", 16);
+        A7 = gpr("a7", 17);
+        S2 = gpr("s2", 18);
+        S3 = gpr("s3", 19);
+        S4 = gpr("s4", 20);
+        S5 = gpr("s5", 21);
+        S6 = gpr("s6", 22);
+        S7 = gpr("s7", 23);
+        S8 = gpr("s8", 24);
+        S9 = gpr("s9", 25);
+        S10 = gpr("s10", 26);
+        S11 = gpr("s11", 27);
+        T3 = gpr("t3", 28);
+        T4 = gpr("t4", 29);
+        T5 = gpr("t5", 30);
+        T6 = gpr("t6", 31);
+        FT0 = fpr("ft0", 0);
+        FT1 = fpr("ft1", 1);
+        FT2 = fpr("ft2", 2);
+        FT3 = fpr("ft3", 3);
+        FT4 = fpr("ft4", 4);
+        FT5 = fpr("ft5", 5);
+        FT6 = fpr("ft6", 6);
+        FT7 = fpr("ft7", 7);
+        FS0 = fpr("fs0", 8);
+        FA0 = fpr("fa0", 10);
+        FA1 = fpr("fa1", 11);
+        FA2 = fpr("fa2", 12);
+        FA3 = fpr("fa3", 13);
+        FA4 = fpr("fa4", 14);
+        FA5 = fpr("fa5", 15);
+        FA6 = fpr("fa6", 16);
+        FA7 = fpr("fa7", 17);
+        FT8 = fpr("ft8", 28);
+        FT9 = fpr("ft9", 29);
+        FT10 = fpr("ft10", 30);
+        FT11 = fpr("ft11", 31);
+    }
+
+    // The roles of the pinned registers, named after the AArch64 registers they stand in for.
+    /// `pc`, written only when DSL code assigns the program counter (AArch64 x25).
+    pub(crate) const PROGRAM_COUNTER: PhysicalRegister = S2;
+    /// `pb`, the bytecode base (x26).
+    pub(crate) const PROGRAM_BASE: PhysicalRegister = S3;
+    /// `values` (x27).
+    pub(crate) const VALUES: PhysicalRegister = S4;
+    /// `exec_ctx` (x28).
+    pub(crate) const EXECUTION_CONTEXT: PhysicalRegister = S5;
+    /// The dispatch table (x19).
+    pub(crate) const DISPATCH_TABLE: PhysicalRegister = S1;
+    /// The heap region base (x24).
+    pub(crate) const HEAP_REGION_BASE: PhysicalRegister = S6;
+    /// `ip`, the absolute instruction pointer `pb + pc` (x21).
+    pub(crate) const INSTRUCTION_POINTER: PhysicalRegister = S7;
+    /// The `VM*` (x20).
+    pub(crate) const VM: PhysicalRegister = S8;
+    /// `INT32_TAG` (x22).
+    pub(crate) const INT32_TAG: PhysicalRegister = S9;
+    /// `BOOLEAN_TAG` (x23).
+    pub(crate) const BOOLEAN_TAG: PhysicalRegister = S10;
+    /// The frame pointer (x29).
+    pub(crate) const FRAME_POINTER: PhysicalRegister = S0;
+    /// The canonical NaN bits (d8).
+    pub(crate) const CANONICAL_NAN: PhysicalRegister = FS0;
+    /// Instruction-expansion scratch (x9, x10, d16).
+    pub(crate) const SCRATCH0: PhysicalRegister = T5;
+    pub(crate) const SCRATCH1: PhysicalRegister = T6;
+    pub(crate) const FP_SCRATCH: PhysicalRegister = FT11;
+
+    /// The RISC-V register that plays the role of an AArch64 register in instruction contracts.
+    pub(crate) fn from_aarch64(register: PhysicalRegister) -> PhysicalRegister {
+        use super::aarch64 as a;
+        match register {
+            a::X0 => A0,
+            a::X1 => A1,
+            a::X2 => A2,
+            a::X3 => A3,
+            a::X4 => A4,
+            a::X5 => A5,
+            a::X6 => A6,
+            a::X7 => A7,
+            a::X9 => SCRATCH0,
+            a::X10 => SCRATCH1,
+            a::D0 => FA0,
+            a::D1 => FA1,
+            a::D2 => FA2,
+            a::D3 => FA3,
+            a::D16 => FP_SCRATCH,
+            other => panic!("AArch64 register {other} has no RISC-V counterpart in instruction contracts"),
+        }
     }
 }
 
@@ -395,10 +521,86 @@ pub(crate) const AARCH64_REGS: TargetRegisterInfo = TargetRegisterInfo {
     ],
 };
 
+/// RISC-V mirrors the AArch64 conventions: every pinned register is callee-saved (s0-s11, fs0), t5, t6 and ft11 are
+/// instruction-expansion scratch, and the rest of the caller-saved registers are allocatable. Calls go through `ra`
+/// alone, so no temporary is clobbered by the assembler's call sequences.
+pub(crate) const RISCV64_REGS: TargetRegisterInfo = TargetRegisterInfo {
+    interpreter: [
+        Some(riscv64::PROGRAM_COUNTER),
+        Some(riscv64::PROGRAM_BASE),
+        Some(riscv64::VALUES),
+        Some(riscv64::EXECUTION_CONTEXT),
+        Some(riscv64::DISPATCH_TABLE),
+        Some(riscv64::HEAP_REGION_BASE),
+        Some(riscv64::SP),
+        Some(riscv64::FRAME_POINTER),
+        Some(riscv64::INSTRUCTION_POINTER),
+        Some(riscv64::PROGRAM_BASE),
+        Some(riscv64::VALUES),
+        Some(riscv64::EXECUTION_CONTEXT),
+    ],
+    temporaries: &[
+        riscv64::A0,
+        riscv64::A1,
+        riscv64::A2,
+        riscv64::A3,
+        riscv64::A4,
+        riscv64::A5,
+        riscv64::A6,
+        riscv64::A7,
+        riscv64::T0,
+        riscv64::T1,
+        riscv64::T2,
+        riscv64::T3,
+        riscv64::T4,
+    ],
+    fp_temporaries: &[riscv64::FA0, riscv64::FA1, riscv64::FA2, riscv64::FA3],
+    caller_saved_gpr: &[
+        riscv64::A0,
+        riscv64::A1,
+        riscv64::A2,
+        riscv64::A3,
+        riscv64::A4,
+        riscv64::A5,
+        riscv64::A6,
+        riscv64::A7,
+        riscv64::T0,
+        riscv64::T1,
+        riscv64::T2,
+        riscv64::T3,
+        riscv64::T4,
+        riscv64::T5,
+        riscv64::T6,
+    ],
+    caller_saved_fpr: &[
+        riscv64::FA0,
+        riscv64::FA1,
+        riscv64::FA2,
+        riscv64::FA3,
+        riscv64::FA4,
+        riscv64::FA5,
+        riscv64::FA6,
+        riscv64::FA7,
+        riscv64::FT0,
+        riscv64::FT1,
+        riscv64::FT2,
+        riscv64::FT3,
+        riscv64::FT4,
+        riscv64::FT5,
+        riscv64::FT6,
+        riscv64::FT7,
+        riscv64::FT8,
+        riscv64::FT9,
+        riscv64::FT10,
+        riscv64::FT11,
+    ],
+};
+
 pub(crate) fn register_info_for(arch: Architecture) -> &'static TargetRegisterInfo {
     match arch {
         Architecture::X86_64 => &X86_64_REGS,
         Architecture::Aarch64 => &AARCH64_REGS,
+        Architecture::Riscv64 => &RISCV64_REGS,
     }
 }
 
@@ -414,6 +616,7 @@ pub(crate) fn physical_register_named(name: &str, arch: Architecture) -> Option<
     let registers: &[PhysicalRegister] = match arch {
         Architecture::X86_64 => x86_64::ALL,
         Architecture::Aarch64 => aarch64::ALL,
+        Architecture::Riscv64 => riscv64::ALL,
     };
     registers.iter().copied().find(|register| register.as_str() == name)
 }
