@@ -158,6 +158,7 @@ Vector<ByteString> Process::helper_process_environment(ProcessType type)
         "MESA_"sv,
         "NAK_"sv,
         "NVK_"sv,
+        "PVR_"sv,
         "RADV_"sv,
         "VK_"sv,
         "__EGL_"sv,

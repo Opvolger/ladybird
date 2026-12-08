@@ -57,12 +57,15 @@ TEST_CASE(helper_environment_gives_each_helper_only_its_own_configuration)
     MUST(Core::Environment::set("PULSE_SERVER"sv, "unix:/run/user/1000/pulse/native"sv, Core::Environment::Overwrite::Yes));
     MUST(Core::Environment::set("MESA_VK_DEVICE_SELECT"sv, "1002:15bf"sv, Core::Environment::Overwrite::Yes));
     MUST(Core::Environment::set("VK_ICD_FILENAMES"sv, "/usr/share/vulkan/icd.d/radeon_icd.json"sv, Core::Environment::Overwrite::Yes));
+    // NB: Imagination's driver exposes no device without this.
+    MUST(Core::Environment::set("PVR_I_WANT_A_BROKEN_VULKAN_DRIVER"sv, "1"sv, Core::Environment::Overwrite::Yes));
     MUST(Core::Environment::set("SSL_CERT_FILE"sv, "/etc/ssl/cert.pem"sv, Core::Environment::Overwrite::Yes));
 
     // Only the AudioServer plays audio.
     auto web_content_environment = WebView::Process::helper_process_environment(WebView::ProcessType::WebContent);
     EXPECT(!web_content_environment.contains_slow("PULSE_SERVER=unix:/run/user/1000/pulse/native"sv));
     EXPECT(!web_content_environment.contains_slow("MESA_VK_DEVICE_SELECT=1002:15bf"sv));
+    EXPECT(!web_content_environment.contains_slow("PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1"sv));
     EXPECT(!web_content_environment.contains_slow("SSL_CERT_FILE=/etc/ssl/cert.pem"sv));
     auto media_server_environment = WebView::Process::helper_process_environment(WebView::ProcessType::MediaServer);
     EXPECT(!media_server_environment.contains_slow("PULSE_SERVER=unix:/run/user/1000/pulse/native"sv));
@@ -77,6 +80,7 @@ TEST_CASE(helper_environment_gives_each_helper_only_its_own_configuration)
     auto compositor_environment = WebView::Process::helper_process_environment(WebView::ProcessType::Compositor);
     EXPECT(compositor_environment.contains_slow("MESA_VK_DEVICE_SELECT=1002:15bf"sv));
     EXPECT(compositor_environment.contains_slow("VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/radeon_icd.json"sv));
+    EXPECT(compositor_environment.contains_slow("PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1"sv));
     EXPECT(!compositor_environment.contains_slow("PULSE_SERVER=unix:/run/user/1000/pulse/native"sv));
 
     // Only RequestServer verifies certificates.
