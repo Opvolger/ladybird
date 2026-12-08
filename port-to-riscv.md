@@ -13,7 +13,8 @@ builds on the board, no builds under QEMU emulation), then run it on a RISC-V bo
 ## Git
 
 - Branch **`feature/risc-v-support`**, created 2026-12-07 from `upstream/master` `f83486e032c`
-  (2026-12-07). Local `master` is a year old (`f34361950c`, 2025-10-23) and was not used.
+  (2026-12-07). Local `master` was a year old (`f34361950c`, 2025-10-23) and was not used; on 2026-12-08 it and
+  `origin/master` were fast-forwarded to `upstream/master` (`a30de80282f`).
 - Remotes: `origin` = `git@github.com:Opvolger/ladybird.git` (fork), `upstream` =
   `https://github.com/LadybirdBrowser/ladybird.git` (added 2026-12-07).
 - Old attempt: `origin/riscv64_linux_build` (2025-09, native build on an OrangePi RV2 / Ubuntu).
@@ -231,7 +232,7 @@ How it works:
   - Performance not measured yet; zext/sext sequences could use Zba/Zbb (U74 has them) behind a flag.
 
 ### 2026-12-08 — committed; user agent; WebAssembly interpreter for riscv64
-- Committed everything so far on `feature/risc-v-support` (e8946a2ff13).
+- Committed everything so far on `feature/risc-v-support` (2dc0eb87334).
 - User agent: **not a bug**. `Libraries/LibWebCommon/Loader/UserAgent.h` deliberately freezes the UA platform
   token to `X11; Linux x86_64` on every Linux (servers sniff it, as Chrome does on ARM). `navigator.platform` already
   reports `Linux riscv64` via `ARCH(RISCV64)`. Nothing to change.
@@ -364,3 +365,12 @@ How it works:
   first" → "cannot allocate memory" (passed with the 128 GiB cage; the suite keeps more than 8 memory32 alive). Expected
   trade-off on Sv39; Sv48+ gets the 4 TiB cage. Wasm spec testsuite not rerun (will have more of the known
   "cannot allocate memory" failures on Sv39).
+
+### 2026-12-08 — commit history rewritten
+- No `Co-Authored-By: Claude ...` trailers (upstream commits never have them): every commit ends with
+  "Developed with the help of an AI assistant." instead. Rewritten with `git filter-branch --msg-filter` (trees
+  unchanged) and force-pushed: feature/risc-v-support `2dc0eb87334`, `b921bab2123` (subject shortened to 72 chars),
+  `943ec9d5e77`, `873312b4a11`.
+- Standalone fix branches on master for upstream: `libwebview-system-probe-late-timer` (`4d8349a0a27`) and
+  `libwebview-pass-pvr-variables` (`1244bf077eb`, with a TestHelperProcessEnvironment check). Ladybird does not accept
+  PRs from non-maintainers (CONTRIBUTING.md): these are for maintainers to pick up via issues / Discord.
