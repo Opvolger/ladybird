@@ -6,6 +6,7 @@
 
 //! Rust views of shared AK data structures.
 
+pub mod address_space;
 pub mod character_types;
 mod column;
 mod fast_hash;

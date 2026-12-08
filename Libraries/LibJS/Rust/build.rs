@@ -123,11 +123,11 @@ fn main() {
     let address_sanitizer = env::var_os("CARGO_FEATURE_ADDRESS_SANITIZER").is_some();
     let configuration = layout_table::LayoutConfiguration {
         heap_region_offset_mask: HEAP_REGION_SIZE - 1,
-        // Mirrors GC::PrimitiveStorage::default_cage_size, which is smaller on RISC-V's 39-bit address spaces.
+        // Mirrors GC::PrimitiveStorage::default_cage_size(), which on RISC-V depends on the processor's address space.
         primitive_storage_cage_offset_mask: if target.architecture == flapc::Architecture::Riscv64 {
-            128 * GIB - 1
+            None
         } else {
-            4 * TIB - 1
+            Some(4 * TIB - 1)
         },
         // Instrumented frames need more room before the stack is considered exhausted.
         vm_stack_space_limit: if address_sanitizer { 96 * KIB } else { 32 * KIB },
@@ -138,7 +138,7 @@ fn main() {
     );
     println!(
         "cargo:rustc-env=LIBJS_RUNTIME_PRIMITIVE_STORAGE_CAGE_OFFSET_MASK={}",
-        configuration.primitive_storage_cage_offset_mask
+        configuration.primitive_storage_cage_offset_mask.unwrap_or(0)
     );
     println!(
         "cargo:rustc-env=LIBJS_RUNTIME_VM_STACK_SPACE_LIMIT={}",

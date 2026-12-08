@@ -119,6 +119,9 @@ GC_API void gc_get_layout(GCLayout*, size_t layout_size);
 // region on first use.
 GC_API uintptr_t gc_heap_region_base(void);
 GC_API uintptr_t gc_primitive_storage_cage_base(void);
+// The mask that keeps a cage offset inside the cage. It is known once the process starts, and the same as
+// GCLayout::primitive_storage_cage_offset_mask.
+GC_API uint64_t gc_primitive_storage_cage_offset_mask(void);
 
 GC_API GCHeap* gc_heap_create(GCGatherRootsCallback, void* context, bool become_thread_default);
 // Finalizes and destroys every remaining cell. Roots created with gc_root_create() must be destroyed first. The final

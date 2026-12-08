@@ -60,7 +60,7 @@ TEST_CASE(freeing_top_large_allocation_reclaims_tail_capacity)
     auto first_offset = storage.offset(first);
     storage.free(first);
 
-    auto replacement_capacity = GC::PrimitiveStorage::default_cage_size - first_offset;
+    auto replacement_capacity = GC::PrimitiveStorage::default_cage_size() - first_offset;
     ASSUME(replacement_capacity > 1ull * GiB);
 
     auto replacement = MUST(storage.try_reserve(0, replacement_capacity));
@@ -237,7 +237,7 @@ TEST_CASE(resize_and_reserve_failure_preserves_existing_storage)
     *storage.data(handle, 0) = 0x42;
     *storage.data(handle, 15) = 0x24;
 
-    auto result = storage.try_resize_and_reserve(handle, 32, GC::PrimitiveStorage::default_cage_size + 64 * KiB, GC::PrimitiveStorage::ZeroFillNewBytes::Yes);
+    auto result = storage.try_resize_and_reserve(handle, 32, GC::PrimitiveStorage::default_cage_size() + 64 * KiB, GC::PrimitiveStorage::ZeroFillNewBytes::Yes);
 
     EXPECT(result.is_error());
     EXPECT_EQ(storage.offset(handle), offset);
@@ -280,9 +280,9 @@ TEST_CASE(cage_has_tail_guard_outside_logical_size)
     auto* cage_base = storage.cage_base();
     VERIFY(cage_base);
 
-    EXPECT_EQ(storage.cage_size(), GC::PrimitiveStorage::default_cage_size);
-    EXPECT(storage.contains(cage_base + GC::PrimitiveStorage::default_cage_size - 1, 1));
-    EXPECT(!storage.contains(cage_base + GC::PrimitiveStorage::default_cage_size, 1));
+    EXPECT_EQ(storage.cage_size(), GC::PrimitiveStorage::default_cage_size());
+    EXPECT(storage.contains(cage_base + GC::PrimitiveStorage::default_cage_size() - 1, 1));
+    EXPECT(!storage.contains(cage_base + GC::PrimitiveStorage::default_cage_size(), 1));
 
     storage.free(handle);
 }

@@ -45,6 +45,13 @@ pub fn cage_base() -> usize {
     *CAGE_BASE.get_or_init(|| capi::gc_primitive_storage_cage_base())
 }
 
+/// The mask that keeps a cage offset inside the cage, which the interpreter applies to the offsets it computes. It is a
+/// build constant except on RISC-V, where the size of the cage depends on the processor's address space.
+pub fn cage_offset_mask() -> u64 {
+    static CAGE_OFFSET_MASK: OnceLock<u64> = OnceLock::new();
+    *CAGE_OFFSET_MASK.get_or_init(|| capi::gc_primitive_storage_cage_offset_mask())
+}
+
 fn address_in_cage(offset: usize) -> *mut u8 {
     core::ptr::with_exposed_provenance_mut(cage_base() + offset)
 }

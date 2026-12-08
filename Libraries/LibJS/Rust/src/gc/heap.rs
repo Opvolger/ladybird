@@ -998,10 +998,18 @@ fn check_layout() -> GCLayout {
         layout.heap_region_offset_mask,
         HEAP_REGION_OFFSET_MASK,
     );
-    expect(
-        "primitive storage cage offset mask",
-        layout.primitive_storage_cage_offset_mask,
-        PRIMITIVE_STORAGE_CAGE_OFFSET_MASK,
+    if PRIMITIVE_STORAGE_CAGE_OFFSET_MASK != 0 {
+        expect(
+            "primitive storage cage offset mask",
+            layout.primitive_storage_cage_offset_mask,
+            PRIMITIVE_STORAGE_CAGE_OFFSET_MASK,
+        );
+    }
+    // NB: The interpreter masks a cage offset by shifting the bits above the mask out and back.
+    let mask = layout.primitive_storage_cage_offset_mask;
+    assert!(
+        mask != 0 && mask.leading_zeros() + mask.trailing_ones() == 64,
+        "LibGC's primitive storage cage offset mask {mask:#x} is not the low bits"
     );
     layout
 }

@@ -331,7 +331,29 @@ inline fn caged_primitive_storage_address(
     index: u32,
     scale: u8
 ) -> u64 {
-    cage_base + ((cached_offset + alias(index) * alias(scale)) & PRIMITIVE_STORAGE_CAGE_OFFSET_MASK)
+    let unmasked: u64 = cached_offset + alias(index) * alias(scale);
+    let cage_offset_is_dynamic: u64 = PRIMITIVE_STORAGE_CAGE_OFFSET_IS_DYNAMIC;
+    if cage_offset_is_dynamic != 0 {
+        cage_base + mask_cage_offset(unmasked)
+    } else {
+        cage_base + (unmasked & PRIMITIVE_STORAGE_CAGE_OFFSET_MASK)
+    }
+}
+
+# Masks a cage offset into the primitive storage cage by shifting the bits
+# outside it out and back, which takes no 64-bit immediate (another register on
+# x86-64). Where the size of the cage is only known at run time (RISC-V, whose
+# address space depends on the processor), the shift comes from the VM; the
+# constant is folded away everywhere else.
+inline fn mask_cage_offset(unmasked: u64) -> u64 {
+    let cage_offset_is_dynamic: u64 = PRIMITIVE_STORAGE_CAGE_OFFSET_IS_DYNAMIC;
+    if cage_offset_is_dynamic != 0 {
+        let vm = current_vm();
+        let shift: u64 = vm.primitive_storage_cage_offset_shift;
+        (unmasked << shift) >> shift
+    } else {
+        (unmasked << PRIMITIVE_STORAGE_CAGE_OFFSET_SHIFT) >> PRIMITIVE_STORAGE_CAGE_OFFSET_SHIFT
+    }
 }
 
 inline fn heap_region_offset(pointer: u64) -> u64 {
@@ -1039,11 +1061,9 @@ inline fn feedback_base() -> ExecutableFeedback {
 
 # The address of the element `index` of `size` bytes of the feedback array at
 # `array` (an offset into the primitive storage cage), masked into the cage.
-# Shifting the bits outside PRIMITIVE_STORAGE_CAGE_OFFSET_MASK out masks them
-# without a 64-bit immediate, which takes another register on x86-64.
 inline fn feedback_address(cage_base: u64, array: u64, index: u32, size: u8) -> u64 {
     let unmasked: u64 = array + alias(index) * alias(size);
-    cage_base + ((unmasked << PRIMITIVE_STORAGE_CAGE_OFFSET_SHIFT) >> PRIMITIVE_STORAGE_CAGE_OFFSET_SHIFT)
+    cage_base + mask_cage_offset(unmasked)
 }
 
 inline fn record_arith_feedback(slot: ArithFeedbackIndex, bits: i32) @profiling {
@@ -1105,9 +1125,7 @@ inline fn record_cache_value_feedback(cache: ProfiledPropertyLookupCacheIndex, v
     let index: u64 = alias(load(cache));
     let unmasked: u64 = feedback.value_buckets - (index << 3) - 8;
     let cage_base = primitive_storage_cage_base();
-    let buckets: Sequence<Value> = alias(
-        cage_base + ((unmasked << PRIMITIVE_STORAGE_CAGE_OFFSET_SHIFT) >> PRIMITIVE_STORAGE_CAGE_OFFSET_SHIFT)
-    );
+    let buckets: Sequence<Value> = alias(cage_base + mask_cage_offset(unmasked));
     buckets[0] = value;
 }
 

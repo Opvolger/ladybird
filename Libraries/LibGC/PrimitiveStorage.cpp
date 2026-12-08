@@ -10,11 +10,38 @@
 #include <LibCore/System.h>
 #include <LibGC/PrimitiveStorage.h>
 
+#if ARCH(RISCV64)
+#    include <sys/mman.h>
+#endif
+
 extern "C" {
 GC_API FlatPtr js_primitive_storage_cage_base = 0;
 }
 
 namespace GC {
+
+#if ARCH(RISCV64)
+// NB: ak::address_space::address_space_is_small() in AK/Rust/src/address_space.rs answers the same question for the
+//     Rust side, the same way.
+static bool address_space_is_small()
+{
+    // Linux on RISC-V maps memory that nobody asked for at a particular address below 2^47 when the processor
+    // translates 48 bits or more (Sv48, Sv57), and below 2^38 when it translates 39 (see "Virtual Memory Layout on
+    // RISC-V Linux" in the kernel's documentation). New mappings go top down, so a fresh one is near the top.
+    auto* mapping = mmap(nullptr, PAGE_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (mapping == MAP_FAILED)
+        return true;
+    auto is_small = bit_cast<FlatPtr>(mapping) < (1ull << 38);
+    munmap(mapping, PAGE_SIZE);
+    return is_small;
+}
+
+size_t PrimitiveStorage::default_cage_size()
+{
+    static size_t const size = address_space_is_small() ? 64ull * GiB : 4ull * TiB;
+    return size;
+}
+#endif
 
 static constexpr size_t small_slab_size = 64 * KiB;
 static constexpr size_t minimum_small_slot_size = 16;
@@ -72,7 +99,8 @@ ErrorOr<void> PrimitiveStorage::Allocator::ensure_cage()
     if constexpr (sizeof(FlatPtr) < sizeof(u64))
         return Error::from_errno(ENOMEM);
 
-    m_cage_size = PrimitiveStorage::default_cage_size;
+    m_cage_size = PrimitiveStorage::default_cage_size();
+    VERIFY(is_power_of_two(m_cage_size));
     Checked<size_t> reservation_size = m_cage_size;
     reservation_size += PrimitiveStorage::cage_guard_size;
     if (reservation_size.has_overflow())

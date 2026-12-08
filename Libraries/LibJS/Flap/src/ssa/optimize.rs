@@ -14,7 +14,7 @@ use super::report::FunctionOptimizationReport;
 use super::{BinaryOperation, IntegerBinaryOperation};
 use super::{
     BlockId, BlockLayout, CheckedIntegerOperation, Edge, Effects, Function, Instruction, InstructionId, Intrinsic,
-    OperandOperation, Operation, Terminator, ValueDefinition, ValueId, ValueOperation,
+    LowLevelOperation, OperandOperation, Operation, Terminator, ValueDefinition, ValueId, ValueOperation,
 };
 use crate::frontend::layout::{LayoutConstants, LayoutValue};
 use crate::hash::{HashMap, HashSet};
@@ -53,6 +53,7 @@ pub(crate) fn resolve_constants(function: &mut Function, constants: &LayoutConst
                 })
                 .flat_map(|instruction| instruction.inputs.iter().copied()),
         )
+        .chain(constant_conditions(function))
         .collect::<HashSet<_>>();
     for value_id in values {
         let value = &mut function.values[value_id.0];
@@ -69,6 +70,54 @@ pub(crate) fn resolve_constants(function: &mut Function, constants: &LayoutConst
         };
         value.definition = ValueDefinition::Constant(super::ir::Constant::Integer(constant.value()));
     }
+}
+
+/// The constants that decide a condition on their own: a comparison of constants only, or a branch on a constant.
+/// Resolving them before the optimizations lets those fold the condition, so that a layout constant can select code at
+/// compile time, such as `if FEATURE_IS_ENABLED == 1 { ... }`.
+fn constant_conditions(function: &Function) -> Vec<ValueId> {
+    // NB: A `let` of a constant is a move of it.
+    let constant_of = |mut value: ValueId| loop {
+        match function.values[value.0].definition {
+            ValueDefinition::Constant(_) => return Some(value),
+            ValueDefinition::InstructionResult { instruction, index: 0 } => {
+                let instruction = &function.instructions[instruction.0];
+                let [input] = instruction.inputs.as_slice() else {
+                    return None;
+                };
+                if instruction.operation != Operation::Intrinsic(Intrinsic::LowLevel(LowLevelOperation::Move)) {
+                    return None;
+                }
+                value = *input;
+            }
+            _ => return None,
+        }
+    };
+    let comparisons = function
+        .instructions
+        .iter()
+        .filter(|instruction| matches!(instruction.operation, Operation::Intrinsic(Intrinsic::IntegerComparison(_))))
+        .map(|instruction| instruction.inputs.as_slice());
+    let terminators = function
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.terminator {
+            Some(Terminator::Branch { condition, .. }) => Some(core::slice::from_ref(condition)),
+            Some(Terminator::CheckedOperation {
+                operation: Operation::Intrinsic(Intrinsic::Branch(_)),
+                inputs,
+                ..
+            }) => Some(inputs.as_slice()),
+            _ => None,
+        });
+    comparisons
+        .chain(terminators)
+        .filter_map(|inputs| {
+            let constants = inputs.iter().map(|input| constant_of(*input)).collect::<Option<Vec<_>>>()?;
+            (!constants.is_empty()).then_some(constants)
+        })
+        .flatten()
+        .collect()
 }
 
 pub(crate) fn resolve_layout_constants(

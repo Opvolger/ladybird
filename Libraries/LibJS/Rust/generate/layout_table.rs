@@ -49,7 +49,9 @@ use crate::layout_forward::Utf16StringDataHeader;
 /// Build configuration that the layout depends on but Rust's own cfg cannot see.
 pub struct LayoutConfiguration {
     pub heap_region_offset_mask: u64,
-    pub primitive_storage_cage_offset_mask: u64,
+    /// None where the size of the cage is only known when the process starts: the interpreter then reads the shift
+    /// that masks a cage offset from the VM.
+    pub primitive_storage_cage_offset_mask: Option<u64>,
     pub vm_stack_space_limit: u64,
 }
 
@@ -392,11 +394,13 @@ pub fn generate(configuration: &LayoutConfiguration) -> LayoutWriter {
     offset!(w, "VM_EXECUTION_GENERATION", VmHead, execution_generation);
     offset!(w, "VM_PRIMITIVE_STORAGE_CAGE_BASE", VmHead, primitive_storage_cage_base);
     offset!(w, "VM_HEAP_REGION_BASE", VmHead, heap_region_base);
+    offset!(w, "VM_PRIMITIVE_STORAGE_CAGE_OFFSET_SHIFT", VmHead, primitive_storage_cage_offset_shift);
     offset!(w, "VM_NATIVE_FUNCTION_TABLE_DATA", VmHead, native_function_table_data);
     offset!(w, "VM_BREAKPOINT_CONTROLLER", VmHead, debugger);
     field!(w, "VM_KEYED_PROPERTY_LOOKUP_CACHE_ENTRIES", "VM.keyed_property_lookup_cache_entries", "u64", VmHead, keyed_property_lookup_cache_entries, 8, "nonnull", "scalar");
     w.line("field VM.primitive_storage_cage_base u64 VM_PRIMITIVE_STORAGE_CAGE_BASE nonnull scalar");
     w.line("field VM.heap_region_base u64 VM_HEAP_REGION_BASE nonnull scalar");
+    w.line("field VM.primitive_storage_cage_offset_shift u64 VM_PRIMITIVE_STORAGE_CAGE_OFFSET_SHIFT nonnull scalar");
     w.line("field VM.native_function_table Sequence<NativeFunctionTableEntry> VM_NATIVE_FUNCTION_TABLE_DATA nonnull scalar");
     offset!(w, "VM_DISPATCH_TABLES", VmHead, dispatch_tables);
     w.line("field VM.dispatch_tables Sequence<u64> VM_DISPATCH_TABLES embedded scalar");
@@ -599,16 +603,15 @@ pub fn generate(configuration: &LayoutConfiguration) -> LayoutWriter {
     field!(w, "TYPED_ARRAY_KIND", "Object.typed_array_kind", "u8", TypedArrayBase, kind, 1, "nullable", "scalar");
     field!(w, "TYPED_ARRAY_CACHED_DATA_OFFSET", "Object.typed_array_cached_data_offset", "u64", TypedArrayBase, cached_data_offset, 8, "nullable", "scalar");
     w.hex_constant("TYPED_ARRAY_CACHED_DATA_OFFSET_INVALID", TYPED_ARRAY_CACHED_DATA_OFFSET_INVALID as u64);
-    w.hex_constant("PRIMITIVE_STORAGE_CAGE_OFFSET_MASK", configuration.primitive_storage_cage_offset_mask);
+    // NB: Where the mask is only known at run time, the constants are placeholders that the interpreter does not use.
+    let mask = configuration.primitive_storage_cage_offset_mask;
+    w.constant("PRIMITIVE_STORAGE_CAGE_OFFSET_IS_DYNAMIC", u64::from(mask.is_none()));
+    w.hex_constant("PRIMITIVE_STORAGE_CAGE_OFFSET_MASK", mask.unwrap_or(u64::MAX));
     // NB: The offset mask is the low bits, which shifting the others out and back masks off.
-    assert_eq!(
-        configuration.primitive_storage_cage_offset_mask.leading_zeros() + configuration.primitive_storage_cage_offset_mask.trailing_ones(),
-        64
-    );
-    w.constant(
-        "PRIMITIVE_STORAGE_CAGE_OFFSET_SHIFT",
-        configuration.primitive_storage_cage_offset_mask.leading_zeros(),
-    );
+    if let Some(mask) = mask {
+        assert_eq!(mask.leading_zeros() + mask.trailing_ones(), 64);
+    }
+    w.constant("PRIMITIVE_STORAGE_CAGE_OFFSET_SHIFT", mask.map_or(0, u64::leading_zeros));
     w.hex_constant("HEAP_REGION_OFFSET_MASK", configuration.heap_region_offset_mask);
 
     w.section("ByteLength layout");

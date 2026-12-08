@@ -77,6 +77,10 @@ pub struct VmHead {
     /// enters for a call runs in the realm of its caller: they leave a call of one of another realm to the runtime. The
     /// frame of a native function they call runs in the function's realm, which they make current for the call.
     pub current_realm: Cell<Option<Gc<Realm>>>,
+    /// The shift that masks a cage offset into the primitive storage cage: the leading zeros of
+    /// `gc::primitive_storage::cage_offset_mask()`. The interpreter reads it where the size of the cage is only known
+    /// at run time (see PRIMITIVE_STORAGE_CAGE_OFFSET_IS_DYNAMIC).
+    pub primitive_storage_cage_offset_shift: Cell<u64>,
 }
 
 /// The storage an embedder reserves to construct a Vm in place, and its alignment. build.rs cannot see the Vm, only its

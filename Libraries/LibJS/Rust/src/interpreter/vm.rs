@@ -855,6 +855,9 @@ impl Vm {
                 keyed_property_lookup_cache_entries: Cell::new(core::ptr::null()),
                 dispatch_tables: [const { Cell::new(core::ptr::null()) }; DISPATCH_TABLE_COUNT],
                 current_realm: Cell::new(None),
+                primitive_storage_cage_offset_shift: Cell::new(u64::from(
+                    crate::gc::primitive_storage::cage_offset_mask().leading_zeros(),
+                )),
             },
             jit_native_stack_limit: AtomicUsize::new(0),
             interrupt_requested: AtomicBool::new(false),

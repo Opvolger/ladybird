@@ -20,6 +20,18 @@ use ak::Zone;
 /// used, and it is far above what the largest pattern takes.
 const LIMIT: usize = 1 << 34;
 
+/// The limit where user space is small (see `ak::address_space`): every thread that does this work has a zone, so
+/// these have to fit next to each other and next to the primitive storage cage.
+const LIMIT_IN_SMALL_ADDRESS_SPACE: usize = 1 << 32;
+
+fn limit() -> usize {
+    if ak::address_space::address_space_is_small() {
+        LIMIT_IN_SMALL_ADDRESS_SPACE
+    } else {
+        LIMIT
+    }
+}
+
 /// The most bytes of memory that the zone keeps for the next compile. Nearly all patterns need far less.
 const MAXIMUM_SPARE_SIZE: usize = 1024 * 1024;
 
@@ -32,7 +44,7 @@ thread_local! {
 pub(crate) fn with_work_zone<R>(job: impl for<'zone> FnOnce(&'zone Zone) -> R) -> R {
     let mut zone = SPARE_ZONE.take().unwrap_or_else(|| {
         ak::add_idle_thread_memory_release(release_idle_memory);
-        Zone::new(LIMIT, c"Regex work")
+        Zone::new(limit(), c"Regex work")
     });
     let result = zone.scope(job);
     // NB: Give back the memory of an outsized compile rather than keep it until the thread goes idle.

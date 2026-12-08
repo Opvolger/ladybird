@@ -299,3 +299,68 @@ How it works:
   - `wasm_suspendable_calls` (JSPI): port `AK/Rust/src/secondary_stack.rs` to riscv64.
   - Performance: v128 emulation is memory-based and slow; Zba/Zbb (U74 has them) for clz/ctz/cpop/zext.
   - Before PRs: split into commits per library (Meta, LibGC, Flap backend, Flap Wasm, LibWasm, Tests), drop this file.
+
+### 2026-12-08 — run/deploy scripts
+- `deploy-to-board.sh [host]` (repo root, not for upstream): rsyncs `Build/riscv64/{bin,lib,libexec,share}` and
+  `vcpkg_installed/riscv64-linux-dynamic/{lib,share,Qt6}` to `~/ladybird/Build/riscv64/` on the board.
+- `~/run-ladybird.sh` on the board: sets `QT_PLUGIN_PATH`, Wayland session vars (when run over ssh) and the
+  JH7110 Mesa env, then starts `bin/ladybird [URL]`; `--screenshot OUT.png URL` = headless screenshot (tested OK).
+
+### 2026-12-08 — "Pages are painted on the CPU" (GPU painting off)
+- Not a Vulkan driver problem: the PowerVR driver (`/opt/mesa-jh7110`) has every extension Ladybird needs, and
+  `libexec/ladybird-probe` reports the GPU correctly in 0.2 s.
+- Cause: the hub starts `ladybird-probe` and a 4 s timer; strace showed the probe exiting after 0.4 s, but the hub's
+  event loop was busy for ~12 s (starting up on the slow U74), so the timer ran first → "The system probe failed: It
+  did not report in time" → feature `gpu_painting` = Unsupported (`--force-enable-features` does not override that,
+  and the failure also deletes the cached `SystemFacts.json`, so every launch fails again).
+- Fix (`Libraries/LibWebView/SystemProbeClient.cpp`, upstreamable, portable — no `poll()`, the file is also built on
+  Windows): a timer that fires more than 2× the timeout after it started gives the probe one more timeout. Tested on
+  the board: no probe failure any more.
+- TODO: why is the hub's event loop blocked ~11–12 s at startup (between spawning the first render process and the
+  second one)?
+- Second (real) cause, found after the timer fix: `SystemFacts.json` had no `gpu`. `Process::helper_process_environment`
+  passes the GPU processes (Compositor, probe, video decoder) only `VK_*`, `MESA_*`, `RADV_*` etc., not `PVR_*`; the
+  Imagination driver in `/opt/mesa-jh7110` enumerates no device without `PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1`.
+  Fix: `"PVR_"` added to `gpu_prefixes` in `Libraries/LibWebView/Process.cpp` (`LD_LIBRARY_PATH` is not needed: the
+  ICD JSON has an absolute `library_path`). Board: compositor now gets `--platform-features=gpu_painting,ycbcr_import`,
+  headless page renders correctly on the GPU. A running Ladybird must be restarted (one hub holds the old library).
+
+### 2026-12-08 — render process crash on real sites (tweakers.net, nu.nl) with the GUI
+- `thread '<unnamed>' panicked at AK/Rust/src/region.rs:68:33: mapping address space for a region failed`, from
+  `libregex_rust::work_zone::with_work_zone` on a JS parser thread → "WebContent process crashed!".
+- Cause: address space (Sv39 = 256 GiB). A render process already had ~179 GiB reserved (GC cage 128 GiB + 1 GiB guard
+  + 32 GiB GC heap region + rest), and every parser thread reserves a "JS parse work" and a "Regex work" zone of
+  16 GiB each (`1 << 34`). Also the PIE executable is mapped at 2/3 of the address space (~171 GiB), which splits it
+  into 171 GiB + 83 GiB holes. Worked yesterday because the cage was 16 GiB then.
+- Fix (riscv64 only): cage 128 → 64 GiB (`PrimitiveStorage.h` + mask in `LibJS/Rust/build.rs`; 8 Wasm memory32 at
+  once), `LIMIT` of both work zones 16 → 4 GiB (`Libraries/{LibJS,LibRegex}/Rust/src/work_zone.rs`).
+- Tooling: `/tmp/holes.py <pid>` / `/tmp/vm.py <pid...>` on the board summarise `/proc/<pid>/maps` (board awk is mawk:
+  no strtonum).
+- Result on the board (GUI): tweakers.net and nu.nl load, render processes at ~103–107 GiB address space instead of 179.
+
+### 2026-12-08 — cage and work zones sized by the MMU mode at run time (user request)
+- Jupiter (SpacemiT K1) is Sv39 too: all 8 cores `mmu-type = "riscv,sv39"` in `linux-7.4/.../spacemit/k1.dtsi`
+  (K3/X100 also shipped as Sv39). So the small sizes are needed on both boards, but Sv48+ boards should get the full ones.
+- Detection: Linux/RISC-V hands out hint-less mappings below 2^47 on Sv48/Sv57 and below 2^38 on Sv39 (kernel doc
+  "Virtual Memory Layout on RISC-V Linux"), so a fresh PROT_NONE mmap ≥ 2^38 ⇒ large. Works in the sandbox (no /proc).
+  C++: `address_space_is_small()` in `Libraries/LibGC/PrimitiveStorage.cpp`; Rust: `AK/Rust/src/address_space.rs`.
+- Sizes: Sv39 → cage 64 GiB, JS-parse/regex work zones 4 GiB; Sv48+ → cage 4 TiB, zones 16 GiB (as x86-64).
+- `PrimitiveStorage::default_cage_size()` / `cage_offset_mask()` / `mask_offset()` are functions now (constexpr off RISC-V).
+  New C API `gc_primitive_storage_cage_offset_mask()`; Rust `gc::primitive_storage::cage_offset_mask()`.
+- Interpreter: new `VmHead::primitive_storage_cage_offset_shift` (appended → no existing offset moves) + layout
+  constant `PRIMITIVE_STORAGE_CAGE_OFFSET_IS_DYNAMIC` (1 on riscv64, where build.rs passes `None` as mask).
+  `interpreter.flap`: `mask_cage_offset()` shifts by the VM value when dynamic, by the constant otherwise.
+- Flap change needed: layout constants were only resolved *after* the SSA optimizations, so `if CONST == ...` was not
+  folded (x86 got a runtime branch + LeftShift ran out of registers in the profiling variant).
+  `ssa/optimize.rs::constant_conditions()`: constants that decide a comparison/branch on their own (looking through
+  the `mov` of a `let`) are resolved early. Result: x86-64/AArch64 non-profiling assembly is identical except label
+  numbers (snapshots rebaselined: labels only); the profiling variant also folds a few existing constant-vs-constant
+  comparisons (e.g. in Div) — exact, shorter code. All Flap tests pass.
+- riscv64 output: `ld a3, 216(s8-copy); sll; srl` per caged access.
+- Board results with the run-time sizing (VisionFive 2 = Sv39 → small sizes detected: render process biggest
+  reservations 65 GiB cage+guard, 28 GiB, 4 GiB zones): tweakers.net + nu.nl in the GUI without crash (99–123 GiB per
+  render process). LibJS runtime: 8506 passed, 3 expected failures (only gc-moving-cells.js, JIT API) — unchanged.
+  test-wasm: 47 passed, **1 failed**: `Executor/test-atomics.js` "atomic accesses can target memories other than the
+  first" → "cannot allocate memory" (passed with the 128 GiB cage; the suite keeps more than 8 memory32 alive). Expected
+  trade-off on Sv39; Sv48+ gets the 4 TiB cage. Wasm spec testsuite not rerun (will have more of the known
+  "cannot allocate memory" failures on Sv39).
