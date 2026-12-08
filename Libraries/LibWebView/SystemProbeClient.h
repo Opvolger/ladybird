@@ -42,6 +42,7 @@ public:
 private:
     SystemProbeClient() = default;
 
+    void did_time_out();
     void read_available_output();
     void finish_with_report();
     void finish(PlatformFeatures::SystemFacts);
@@ -53,6 +54,7 @@ private:
     OwnPtr<Core::File> m_output;
     RefPtr<Core::Notifier> m_notifier;
     RefPtr<Core::Timer> m_timeout_timer;
+    MonotonicTime m_timeout_started;
     ByteBuffer m_report;
     Optional<PlatformFeatures::SystemFacts> m_facts;
     // Called once, from launch() or from the event loop.

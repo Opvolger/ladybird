@@ -69,8 +69,9 @@ NonnullOwnPtr<SystemProbeClient> SystemProbeClient::launch(Optional<Gfx::GpuDevi
         client.read_available_output();
     };
     client.m_timeout_timer = Core::Timer::create_single_shot(timeout, [&client] {
-        client.fail("It did not report in time"sv);
+        client.did_time_out();
     });
+    client.m_timeout_started = MonotonicTime::now_coarse();
     client.m_timeout_timer->start();
     return client_owner;
 }
@@ -79,6 +80,20 @@ SystemProbeClient::~SystemProbeClient()
 {
     if (!has_finished())
         terminate_probe();
+}
+
+void SystemProbeClient::did_time_out()
+{
+    // An event loop that was busy for longer than the timeout (on a slow machine, starting the browser can be) runs
+    // this timer before it reads a report that may have been waiting in the pipe for a long time. So a late timer
+    // gives the probe as long again, now that the event loop is free to read its report.
+    auto now = MonotonicTime::now_coarse();
+    if (now - m_timeout_started > timeout + timeout) {
+        m_timeout_started = now;
+        m_timeout_timer->start();
+        return;
+    }
+    fail("It did not report in time"sv);
 }
 
 void SystemProbeClient::read_available_output()
