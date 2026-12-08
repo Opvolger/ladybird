@@ -125,7 +125,7 @@ fn main() {
         heap_region_offset_mask: HEAP_REGION_SIZE - 1,
         // Mirrors GC::PrimitiveStorage::default_cage_size, which is smaller on RISC-V's 39-bit address spaces.
         primitive_storage_cage_offset_mask: if target.architecture == flapc::Architecture::Riscv64 {
-            16 * GIB - 1
+            128 * GIB - 1
         } else {
             4 * TIB - 1
         },

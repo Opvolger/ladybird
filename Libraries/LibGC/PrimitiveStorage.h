@@ -33,8 +33,9 @@ public:
 
 #if ARCH(RISCV64)
     // NB: RISC-V boards commonly translate 39-bit virtual addresses only, which leaves user space 256 GiB. There is
-    //     no JIT on RISC-V, so the guard only has to cover a masked fixed-width access at the top edge.
-    static constexpr size_t default_cage_size = 16ull * GiB;
+    //     no JIT on RISC-V, so the guard only has to cover a masked fixed-width access at the top edge. WebAssembly
+    //     memories live in the cage too, and each memory32 reserves 8 GiB for its guard region.
+    static constexpr size_t default_cage_size = 128ull * GiB;
     static constexpr size_t cage_guard_size = 1ull * GiB;
 #else
     static constexpr size_t default_cage_size = 4ull * TiB;

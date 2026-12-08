@@ -42,6 +42,7 @@ fn main() {
         "x86_64" => flapc::Architecture::X86_64,
         // FIXME: Port the interpreter's entry and exit to the Windows AArch64 calling convention.
         "aarch64" if object_format != flapc::ObjectFormat::Coff => flapc::Architecture::Aarch64,
+        "riscv64" if object_format == flapc::ObjectFormat::Elf => flapc::Architecture::Riscv64,
         _ => return,
     };
     println!("cargo:rustc-cfg=wasm_interpreter");
@@ -50,7 +51,12 @@ fn main() {
     // `secondary_stack` in AK/Rust/src/lib.rs).
     let pointer_width = env::var("CARGO_CFG_TARGET_POINTER_WIDTH").expect("CARGO_CFG_TARGET_POINTER_WIDTH");
     let is_miri = env::var_os("CARGO_CFG_MIRI").is_some();
-    if matches!(os.as_str(), "linux" | "macos" | "windows") && pointer_width == "64" && !is_miri {
+    // FIXME: Port AK's secondary stacks to RISC-V.
+    if matches!(os.as_str(), "linux" | "macos" | "windows")
+        && pointer_width == "64"
+        && architecture != flapc::Architecture::Riscv64
+        && !is_miri
+    {
         println!("cargo:rustc-cfg=wasm_suspendable_calls");
     }
 

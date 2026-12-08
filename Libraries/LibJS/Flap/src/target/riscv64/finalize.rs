@@ -50,6 +50,10 @@ macro_rules! rv {
     };
 }
 
+#[path = "wasm.rs"]
+mod wasm;
+pub(crate) use wasm::move_vector;
+
 fn push(emit: &mut Emit<'_>, opcode: Opcode, operands: Vec<MachineOperand>) {
     emit.output.push(MachineInstruction {
         opcode: MachineOpcode::Riscv64(opcode),
@@ -215,10 +219,6 @@ pub(crate) fn store(
     debug_assert_ne!(source, address_scratch);
     let address = resolve_address(emit, address, address_scratch);
     store_with(emit, width, source, address);
-}
-
-fn vector_error(emit: &Emit<'_>) -> Result<(), CompileError> {
-    emit.error("vector memory accesses are not implemented for RISC-V")
 }
 
 /// Branch to `target` if `lhs` and `rhs` satisfy `condition`.
@@ -1492,8 +1492,8 @@ impl Backend for Riscv64Backend {
         Ok(())
     }
 
-    fn dispatch_secondary(&self, emit: &mut Emit<'_>, _operands: &[AllocatedOperand]) -> Result<(), CompileError> {
-        emit.error("secondary dispatch is not implemented for RISC-V")
+    fn dispatch_secondary(&self, emit: &mut Emit<'_>, operands: &[AllocatedOperand]) -> Result<(), CompileError> {
+        wasm::dispatch_secondary(emit, operands)
     }
 
     fn goto_bytecode_target(&self, emit: &mut Emit<'_>, operands: &[AllocatedOperand]) -> Result<(), CompileError> {
@@ -1580,12 +1580,12 @@ impl Backend for Riscv64Backend {
         signed: bool,
         operands: &[AllocatedOperand],
     ) -> Result<(), CompileError> {
-        if width == MemoryWidth::Vector {
-            return vector_error(emit);
-        }
         let destination = operands.physical_register(0);
         let address = machine_address(operands.operand(1));
         let address_scratch = operands.physical_register(2);
+        if width == MemoryWidth::Vector {
+            return wasm::vector_load(emit, destination, address, address_scratch);
+        }
         load(emit, width, signed, destination, address, address_scratch);
         if signed && matches!(width, MemoryWidth::Byte | MemoryWidth::HalfWord) {
             // AArch64 sign-extends byte and half-word loads to 32 bits only.
@@ -1601,12 +1601,12 @@ impl Backend for Riscv64Backend {
         width: MemoryWidth,
         operands: &[AllocatedOperand],
     ) -> Result<(), CompileError> {
-        if width == MemoryWidth::Vector {
-            return vector_error(emit);
-        }
         let address = machine_address(operands.operand(0));
         let value_scratch = operands.physical_register(2);
         let address_scratch = operands.physical_register(3);
+        if width == MemoryWidth::Vector {
+            return wasm::vector_store(emit, address, operands.physical_register(1), address_scratch);
+        }
         let source = match operands.operand(1) {
             AllocatedOperand::Immediate(value) => immediate_register(emit, *value, value_scratch),
             source => verified_register(source),
@@ -1946,39 +1946,40 @@ impl Backend for Riscv64Backend {
     fn branch_ordered_float(
         &self,
         emit: &mut Emit<'_>,
-        _lhs: PhysicalRegister,
-        _rhs: PhysicalRegister,
-        _comparison: crate::intrinsic::OrderedFloatComparison,
-        _target: &Label,
+        lhs: PhysicalRegister,
+        rhs: PhysicalRegister,
+        comparison: crate::intrinsic::OrderedFloatComparison,
+        target: &Label,
     ) -> Result<(), CompileError> {
-        emit.error("ordered floating-point branches are not implemented for RISC-V")
+        wasm::branch_ordered_float(emit, lhs, rhs, comparison, target);
+        Ok(())
     }
 
     fn finalize_numeric(
         &self,
         emit: &mut Emit<'_>,
-        _operation: crate::intrinsic::NumericOperation,
-        _operands: &[AllocatedOperand],
+        operation: crate::intrinsic::NumericOperation,
+        operands: &[AllocatedOperand],
     ) -> Result<(), CompileError> {
-        emit.error("numeric operations are not implemented for RISC-V")
+        wasm::finalize_numeric(emit, operation, operands)
     }
 
     fn finalize_vector(
         &self,
         emit: &mut Emit<'_>,
-        _operation: crate::intrinsic::VectorOperation,
-        _operands: &[AllocatedOperand],
+        operation: crate::intrinsic::VectorOperation,
+        operands: &[AllocatedOperand],
     ) -> Result<(), CompileError> {
-        emit.error("vector operations are not implemented for RISC-V")
+        wasm::finalize_vector(emit, operation, operands)
     }
 
     fn finalize_atomic(
         &self,
         emit: &mut Emit<'_>,
-        _operation: crate::intrinsic::AtomicOperation,
-        _operands: &[AllocatedOperand],
+        operation: crate::intrinsic::AtomicOperation,
+        operands: &[AllocatedOperand],
     ) -> Result<(), CompileError> {
-        emit.error("atomic operations are not implemented for RISC-V")
+        wasm::finalize_atomic(emit, operation, operands)
     }
 }
 

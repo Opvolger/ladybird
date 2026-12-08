@@ -59,6 +59,7 @@ define_machine_opcodes! {
     [BitwiseNot(IntegerWidth)] => Self::BitwiseNot(_) => [[R]];
     [SignExtend32To64] => Self::SignExtend32To64 => [[R, R]];
     [FloatMove] => Self::FloatMove => [[AR, AR]];
+    [MoveVector] => Self::MoveVector => [[AR, AR]];
     [Asm(&'static str)] => Self::Asm(_) => any;
 }
 
@@ -72,7 +73,17 @@ impl Opcode {
                     Self::MoveRegister(width)
                 }
             }
-            Operation::FloatMove => Self::FloatMove,
+            Operation::FloatMove => {
+                let is_vector = |operand: &super::ir::Operand| {
+                    matches!(operand, super::ir::Operand::VirtualRegister(register)
+                        if register.class() == crate::types::RegisterClass::Vector)
+                };
+                if operands.iter().any(is_vector) {
+                    Self::MoveVector
+                } else {
+                    Self::FloatMove
+                }
+            }
             Operation::IntegerBinary {
                 operation: crate::intrinsic::IntegerBinaryOperation::Binary(
                     operation @ (crate::intrinsic::BinaryOperation::Add | crate::intrinsic::BinaryOperation::Subtract),
@@ -124,12 +135,51 @@ const SAVED_REGISTERS: [(&str, i64); 13] = [
 ];
 const SAVED_FS0_OFFSET: i64 = 0;
 
+/// The WebAssembly profile's vector file: RV64GC has no vector registers, so the v128 value of each floating-point
+/// register the allocator hands out lives in a 16-byte slot of the entry frame, which s6 points at, followed by
+/// scratch slots for the expansions (see `finalize::wasm`).
+const VECTOR_FILE_SIZE: i64 = 128;
+const WASM_FRAME_SIZE: i64 = FRAME_SIZE + VECTOR_FILE_SIZE;
+pub(crate) const VECTOR_SCRATCH_SLOTS: [i64; 4] = [64, 80, 96, 112];
+
+/// The offset from s6 of the vector slot of a floating-point register.
+pub(crate) fn vector_slot(register: PhysicalRegister) -> Option<i64> {
+    use super::registers::riscv64::{FA0, FA1, FA2, FA3};
+    match register {
+        FA0 => Some(0),
+        FA1 => Some(16),
+        FA2 => Some(32),
+        FA3 => Some(48),
+        _ => None,
+    }
+}
+
 pub(crate) fn generate(program: &Program, options: &CompileOptions) -> String {
     assert_eq!(program.target, options.target);
     assert_eq!(program.target.architecture, Architecture::Riscv64);
     assert_eq!(program.target.object_format, ObjectFormat::Elf);
     let mut out = String::new();
     emit_file_header(&mut out, "//", false);
+    if program.profile == crate::Profile::WebAssembly {
+        return emit_program(
+            out,
+            program,
+            "    ",
+            |out| generate_wasm_entry_point(out, program),
+            |_| {},
+            |out| {
+                emit_handlers(
+                    out,
+                    program,
+                    "//",
+                    |out, _| w!(out, ".p2align 2"),
+                    emit_instruction,
+                    |_| {},
+                )
+            },
+            generate_wasm_exit_point,
+        );
+    }
     emit_program(
         out,
         program,
@@ -230,6 +280,61 @@ fn generate_entry_point(out: &mut String, program: &Program) {
     w!(out, "    srli t5, t5, 32");
     w!(out, "    add s7, s3, t5           // ip = pb + entry_point");
     emit_dispatch_from_ip(out, "s1");
+    w!(out);
+}
+
+/// The entry point of the WebAssembly interpreter: `void wasm_interpreter(u8 const* ip, u64 argument)`.
+///
+/// Like the AArch64 one, it saves the callee-saved registers in a frame whose base becomes `fp` (s0), loads `ip` (s7)
+/// and the dispatch table (s1), hands `argument` to the first handler in `vsp` (s4), and dispatches. Below the saved
+/// registers, the frame holds the vector file that s6 points at. Handlers build the frames of WebAssembly functions
+/// below it and restore `fp` to this frame before they exit. If the runtime has a spill area, the frame keeps it free
+/// above the stack pointer.
+fn generate_wasm_entry_point(out: &mut String, program: &Program) {
+    w!(out, "    addi sp, sp, -{WASM_FRAME_SIZE}");
+    w!(out, "    .cfi_def_cfa_offset {WASM_FRAME_SIZE}");
+    for (register, offset) in SAVED_REGISTERS {
+        let offset = offset + VECTOR_FILE_SIZE;
+        w!(out, "    sd {register}, {offset}(sp)");
+        w!(out, "    .cfi_offset {register}, {}", offset - WASM_FRAME_SIZE);
+    }
+    let fs0_offset = SAVED_FS0_OFFSET + VECTOR_FILE_SIZE;
+    w!(out, "    fsd fs0, {fs0_offset}(sp)");
+    w!(out, "    .cfi_offset fs0, {}", fs0_offset - WASM_FRAME_SIZE);
+    w!(out, "    mv s0, sp");
+    w!(out, "    .cfi_def_cfa s0, {WASM_FRAME_SIZE}");
+    w!(out, "    mv s6, sp                // vector file");
+    let spill_area = match (
+        runtime(program).get(KnownLayoutConstant::SpillAreaOffset),
+        runtime(program).get(KnownLayoutConstant::SpillAreaSlots),
+    ) {
+        (Some(offset), Some(slots)) => (offset + slots * 8 + 15) & !15,
+        _ => 0,
+    };
+    if spill_area != 0 {
+        emit_add_immediate(out, "sp", "sp", -spill_area);
+    }
+    w!(out, "    mv s7, a0                // ip");
+    w!(out, "    mv s4, a1                // vsp = argument");
+    w!(out, "    lla s1, asm_dispatch_table");
+    emit_dispatch_from_ip(out, "s1");
+    w!(out);
+}
+
+fn generate_wasm_exit_point(out: &mut String) {
+    w!(out, ".Lexit:");
+    w!(out, "    mv sp, s0");
+    w!(out, "    .cfi_def_cfa sp, {WASM_FRAME_SIZE}");
+    let fs0_offset = SAVED_FS0_OFFSET + VECTOR_FILE_SIZE;
+    w!(out, "    fld fs0, {fs0_offset}(sp)");
+    w!(out, "    .cfi_restore fs0");
+    for (register, offset) in SAVED_REGISTERS {
+        w!(out, "    ld {register}, {}(sp)", offset + VECTOR_FILE_SIZE);
+        w!(out, "    .cfi_restore {register}");
+    }
+    w!(out, "    addi sp, sp, {WASM_FRAME_SIZE}");
+    w!(out, "    .cfi_def_cfa_offset 0");
+    w!(out, "    ret");
     w!(out);
 }
 
@@ -395,6 +500,7 @@ fn emit_instruction(out: &mut String, instruction: &MachineInstruction, handler:
                 }
             }
         }
+        Opcode::MoveVector => finalize::move_vector(out, register(0), register(1)),
         Opcode::Asm(template) => emit_template(out, template, instruction, handler),
         Opcode::Pseudo | Opcode::AddSubtract64(_) => unreachable!("target pseudo reached the RISC-V machine printer"),
     }

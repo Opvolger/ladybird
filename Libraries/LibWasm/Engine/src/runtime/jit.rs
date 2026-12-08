@@ -686,6 +686,8 @@ mod native {
 
     /// The code the process's stores share.
     pub struct Stubs {
+        // NB: Only `redirect_fault()` reads it, which targets without a code generator do not have.
+        #[cfg_attr(not(any(target_arch = "x86_64", target_arch = "aarch64")), allow(dead_code))]
         pub trap_exit: u64,
         pub entry: u64,
         /// Where the entry trampoline's call of compiled code returns to.
@@ -962,7 +964,7 @@ mod native {
 
     #[cfg(test)]
     mod tests {
-        use super::{CODE_RANGES, CompileContext, StoreJit};
+        use super::{CompileContext, StoreJit};
         use std::sync::Arc;
 
         #[test]
@@ -971,7 +973,10 @@ mod native {
         }
 
         #[test]
+        // NB: The JIT only generates code for these.
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         fn code_goes_away_with_its_module() {
+            use super::CODE_RANGES;
             // (module (func))
             const MODULE: &[u8] = &[
                 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02, 0x01,

@@ -181,6 +181,15 @@ mod fault {
         }
     }
 
+    #[cfg(all(target_os = "linux", target_arch = "riscv64"))]
+    unsafe fn instruction_pointer(context: *mut libc::c_void) -> *mut usize {
+        unsafe {
+            let context = context.cast::<libc::ucontext_t>();
+            // The first general-purpose register slot holds the pc (REG_PC).
+            (&raw mut (*context).uc_mcontext.__gregs[0]).cast()
+        }
+    }
+
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
     unsafe fn instruction_pointer(context: *mut libc::c_void) -> *mut usize {
         unsafe {

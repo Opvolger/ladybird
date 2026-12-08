@@ -34,8 +34,14 @@ add_subdirectory(Meta)
 if (NOT WIN32)
     string(TOUPPER "${RUST_TARGET_TRIPLE}" rust_target_upper)
     string(REPLACE "-" "_" rust_target_upper "${rust_target_upper}")
+    set(rust_test_flags "${RUSTC_TARGET_FLAGS}")
+    # A cross linker does not look in the target's library directories for the libraries that the shared libraries the
+    # test binaries link need (like HarfBuzz's FreeType), so point it at the vcpkg ones.
+    if (CMAKE_CROSSCOMPILING AND NOT APPLE AND DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
+        string(APPEND rust_test_flags " -C link-arg=-Wl,-rpath-link,${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib")
+    endif()
     set(rust_test_env
-        "CARGO_TARGET_${rust_target_upper}_RUSTFLAGS=${RUSTC_TARGET_FLAGS}"
+        "CARGO_TARGET_${rust_target_upper}_RUSTFLAGS=${rust_test_flags}"
         "LLVM_LIBC_INCLUDE_DIR=${LLVM_LIBC_INCLUDE_DIR}/llvm-libc"
     )
     # Test binaries link OpenSSL themselves where libcrypto_rust is asked to; see its build script.
@@ -57,10 +63,11 @@ if (NOT WIN32)
     if (ENABLE_ADDRESS_SANITIZER OR ENABLE_MEMORY_SANITIZER OR ENABLE_THREAD_SANITIZER OR ENABLE_UNDEFINED_SANITIZER)
         list(APPEND rust_test_exclusions --exclude requestserver_service)
     endif()
-    # The JavaScript JIT has backends for x86-64 and AArch64 only, and its crate does not build without one.
+    # The JavaScript JIT has backends for x86-64 and AArch64 only, and its crate does not build without one. The only
+    # default feature in the workspace is `jit`, which the crates that use libjs_rust turn on.
     set(rust_jit_test_exclusions)
     if (NOT ENABLE_JS_JIT)
-        list(APPEND rust_jit_test_exclusions --exclude libjs_jit)
+        list(APPEND rust_jit_test_exclusions --exclude libjs_jit --no-default-features)
     endif()
 
     # --all-targets leaves out doctests. The workspace has none that run, but scheduling them would still make Cargo
@@ -79,6 +86,11 @@ if (NOT WIN32)
                 --exclude libwasm_engine
                 --exclude libwasm_jit
     )
+    # The Wasm JIT's tests and examples run its code, which it only generates for x86-64 and AArch64.
+    set(wasm_jit_test_packages)
+    if (RUST_TARGET_TRIPLE MATCHES "^(x86_64|aarch64)")
+        list(APPEND wasm_jit_test_packages --package libwasm_jit)
+    endif()
     # The Wasm engine's tests run it without LibGC, so they build apart from the crates that turn on its libgc feature.
     set(wasm_engine_test_command
         "${CMAKE_COMMAND}" -E env
@@ -89,7 +101,7 @@ if (NOT WIN32)
                 --target "${RUST_TARGET_TRIPLE}"
                 --all-targets
                 --package libwasm_engine
-                --package libwasm_jit
+                ${wasm_jit_test_packages}
     )
     set(flap_test_command
         "${CMAKE_COMMAND}" -E env

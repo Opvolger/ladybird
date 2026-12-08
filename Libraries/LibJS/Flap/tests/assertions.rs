@@ -40,6 +40,7 @@ fn traps(assembly: &str, architecture: Architecture) -> usize {
         .matches(match architecture {
             Architecture::X86_64 => "    ud2",
             Architecture::Aarch64 => "    brk",
+            Architecture::Riscv64 => "    ebreak",
         })
         .count()
 }
@@ -170,6 +171,7 @@ fn reuses_tag_extractions_across_assertions() {
             let shift = match architecture {
                 Architecture::X86_64 => "    shr ",
                 Architecture::Aarch64 => "    lsr ",
+                Architecture::Riscv64 => "    srli ",
             };
             assert_eq!(
                 assembly.lines().filter(|line| line.starts_with(shift)).count(),
