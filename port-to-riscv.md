@@ -485,3 +485,35 @@ Steps:
   | **total**     |  120409 |  10462 |   11.5x |
 - Next: browser with the JIT on real sites (tweakers.net, nu.nl) and the render-process address space with the 32 GiB
   guard; Zba/Zbb; commits.
+
+### 2026-12-09 — Zba in the JIT, and where more speed is
+- The JH7110's U74 cores have Zba and Zbb (`/proc/cpuinfo`: `rv64imafdc_..._zba_zbb`). The JIT asks the kernel via
+  glibc `__riscv_hwprobe()` (vDSO, no syscall, so no seccomp change) and then emits `zext.w` (= `add.uw rd, rs, zero`,
+  1 instruction instead of `slli`+`srli`) after 32-bit operations and `sh1add`-`sh3add` for scaled indexes. Without
+  Zba the code is unchanged. Zbb has little to offer: the trait has no clz/ctz, integer min/max or rotates.
+- A/B in one session (median of 3, ms): int-loop 520 -> 439 (-15.6%), typed-array -7.6%, array-sum -6.2%, fib -4.8%,
+  property-poly -3.2%, objects -2.7%, closures -2.2%, rest < 1.5%; total -2.6%. test-js-runtime still all passes,
+  no sandbox violations.
+- Profile (`perf record -e cpu-clock`: the U74 has no sampling PMU interrupt, `LIBJS_JIT=perf-map`): bench.js spends
+  56% in JIT code and 41% in the runtime (sort's comparator calls through `call_function_object`, etc.).
+- Static counts in the JIT code of bench.js (16339 instructions): 925 `nop`s (the second word of short forward
+  branches), 611 `sext.w` (32-bit compares sign-extend zero-extended values), 246 `zext.w` pairs (now 1 instruction),
+  237 three-instruction constants (mostly NaN-boxing tags).
+- Bigger levers, not done (they change shared code or need a relaxation pass):
+  1. Keep int32 values sign-extended in registers on RISC-V (its natural form: `addw`/`addiw`/`lw` produce it), so
+     compares need no `sext.w` and arithmetic no `zext.w`; box with `add.uw` against a tag register. Needs the
+     trait's "32-bit operations zero-extend" contract (asm/macro_assembler.rs:100) to become per-target.
+  2. Drop the `nop` of short forward branches (shrink pass, or branch islands for the far ones).
+  3. Keep the int32 box tag in a pinned register instead of `lui`/`addiw`/`slli` each time.
+  4. The runtime itself is built for plain rv64gc; `-march=rv64gc_zba_zbb` (C++) / `+zba,+zbb` (Rust) would help
+     the other ~40%, but the binaries would then not run on cores without them.
+- **Decision (user, 2026-12-09): build everything for `rv64gc_zba_zbb`.** Practically all desktop RISC-V boards have
+  Zba+Zbb, so requiring them is fine. To do next session:
+  - C/C++: `-march=rv64gc_zba_zbb` in `Meta/riscv64/riscv64-linux-gnu.cmake` (and the vcpkg chainload/triplet flags,
+    so the ports get it too: needs a full vcpkg rebuild).
+  - Rust: `-C target-feature=+zba,+zbb` for `riscv64gc-unknown-linux-gnu` (RUSTFLAGS / `.cargo/config.toml` in the
+    container, or via Corrosion).
+  - Then the JIT can take Zba (and Zbb) for granted: `has_zba()` could stay as a check, or assert at startup.
+  - Measure again (bench.js; mind `k0s` on the board taking CPU) and run test-js-runtime.
+- The Zba JIT change is committed ("LibJS: Use the Zba extension in the JIT's RISC-V code where it exists"); the
+  board runs that build.
