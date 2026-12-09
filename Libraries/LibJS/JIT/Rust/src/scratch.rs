@@ -40,6 +40,19 @@ impl Default for Scratch {
 /// it is far above what the largest function that the builder accepts takes.
 const ZONE_LIMIT: usize = 1 << 34;
 
+/// The limit where user space is small (see `ak::address_space`): every compile thread has four of these zones, so
+/// they have to fit next to each other, next to the zones of the threads that parse and next to the primitive storage
+/// cage. It is still far above what the largest function takes, whose code is at most 128 MiB.
+const ZONE_LIMIT_IN_SMALL_ADDRESS_SPACE: usize = 1 << 31;
+
+fn zone_limit() -> usize {
+    if ak::address_space::address_space_is_small() {
+        ZONE_LIMIT_IN_SMALL_ADDRESS_SPACE
+    } else {
+        ZONE_LIMIT
+    }
+}
+
 /// The most bytes of memory that each zone keeps for the next compile of the thread. A compile that needs more takes
 /// it from the system and gives it back at its end, so that one large function does not make the thread keep its
 /// peak for as long as compiles keep coming.
@@ -51,10 +64,11 @@ const SPARE_OTHER_STEP_BYTES: usize = 64 * 1024;
 impl Scratch {
     /// A scratch, which takes no memory before a compile uses it.
     pub fn new() -> Self {
+        let limit = zone_limit();
         Self {
-            zone: Zone::new(ZONE_LIMIT, c"JIT graph"),
-            work: Zone::new(ZONE_LIMIT, c"JIT work"),
-            steps: [Zone::new(ZONE_LIMIT, c"JIT step"), Zone::new(ZONE_LIMIT, c"JIT step 2")],
+            zone: Zone::new(limit, c"JIT graph"),
+            work: Zone::new(limit, c"JIT work"),
+            steps: [Zone::new(limit, c"JIT step"), Zone::new(limit, c"JIT step 2")],
         }
     }
 
