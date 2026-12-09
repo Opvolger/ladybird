@@ -167,9 +167,10 @@ pub fn target_registers<M: PortableMacroAssembler>() -> (RegisterSet, PinnedRegi
         .without(pinned.scratch);
     // NB: Lowerings compute with the first floating point registers (see
     //     `Codegen::lowering_fpr()`), which hold no values.
-    let allocatable_fprs = M::ALLOCATABLE_FPRS
+    let allocatable_fprs = M::ARGUMENT_FPRS[..values::LOWERING_FPRS]
         .iter()
-        .skip(values::LOWERING_FPRS)
+        .fold(M::ALLOCATABLE_FPRS, |set, &register| set.without(register))
+        .iter()
         .fold(0u64, |mask, register| mask | (1 << register.0));
     let registers = RegisterSet {
         allocatable_gprs: RegisterMask(u64::from(allocatable.0)),

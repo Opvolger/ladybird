@@ -25,12 +25,11 @@ pub const LOWERING_FPRS: usize = 3;
 impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// Floating point register `index` (below `LOWERING_FPRS`), which
     /// lowerings may clobber: the register allocator puts no values there.
+    /// These are the first registers C calls take doubles in, so a call of
+    /// the runtime's function of doubles needs no other registers.
     pub(super) fn lowering_fpr(index: usize) -> Fpr {
         debug_assert!(index < LOWERING_FPRS);
-        M::ALLOCATABLE_FPRS
-            .iter()
-            .nth(index)
-            .expect("the target has enough floating point registers")
+        M::ARGUMENT_FPRS[index]
     }
 
     /// Branches on the truthiness of `value`, which is neither a boolean nor
