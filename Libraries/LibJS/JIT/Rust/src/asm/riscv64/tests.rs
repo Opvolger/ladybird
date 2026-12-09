@@ -268,3 +268,31 @@ fn register_sets_are_consistent() {
         FprSet(u32::MAX)
     );
 }
+
+#[test]
+fn encodes_zba_like_gnu_as() {
+    // The words GNU as (2.44, -march=rv64gc_zba with .option norvc) assembles the text into.
+    let cases: &[(u32, &str, Emit)] = &[
+        (0x08c5853b, "add.uw a0, a1, a2", |a| a.add_uw(A0, A1, A2)),
+        (0x080302bb, "zext.w t0, t1", |a| a.zext_w(T0, T1)),
+        (0x20c5a533, "sh1add a0, a1, a2", |a| a.shift_add(1, A0, A1, A2)),
+        (0x215a4f33, "sh2add t5, s4, s5", |a| a.scaled_add(T5, S4, 2, S5)),
+        (0x212f6f33, "sh3add t5, t5, s2", |a| a.scaled_add(T5, T5, 3, S2)),
+    ];
+    for (expected, text, emit) in cases {
+        let words = assemble(|a| {
+            a.set_uses_zba(true);
+            emit(a);
+        });
+        assert_eq!(words, [*expected], "{text}");
+        let mut listing = String::new();
+        disassemble(*expected, 0, &mut listing);
+        assert_eq!(listing.replace(", ", ","), text.replace(", ", ","), "disassembly of {text}");
+    }
+}
+
+#[test]
+fn falls_back_to_base_instructions_without_zba() {
+    assert_eq!(assemble(|a| a.zext_w(T0, T1)), [0x02031293, 0x0202d293]);
+    assert_eq!(assemble(|a| a.scaled_add(T5, S4, 2, S5)), [0x002a1f13, 0x015f0f33]);
+}
