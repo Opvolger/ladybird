@@ -99,6 +99,8 @@ Cross-compile friendliness:
 6. [ ] Test single binaries with `qemu-riscv64` (e.g. `js`, test-js) on the laptop.
 7. [ ] Deploy to the board, run `Ladybird` / `headless-browser`.
 8. [ ] Turn the fixes into clean commits (upstreamable).
+9. [x] **JS JIT for riscv64** (user request 2026-12-09; expected to be much faster). See the section
+       "2026-12-09 — JS JIT for riscv64: plan" below for the steps.
 
 ## How to build
 
@@ -374,3 +376,112 @@ How it works:
 - Standalone fix branches on master for upstream: `libwebview-system-probe-late-timer` (`4d8349a0a27`) and
   `libwebview-pass-pvr-variables` (`1244bf077eb`, with a TestHelperProcessEnvironment check). Ladybird does not accept
   PRs from non-maintainers (CONTRIBUTING.md): these are for maintainers to pick up via issues / Discord.
+
+### 2026-12-09 — JS JIT for riscv64: plan
+What the JIT needs per architecture (found 2026-12-09):
+- The compiler (`Libraries/LibJS/JIT/Rust`, ~81k lines) is portable except `asm/`: codegen targets the trait
+  `PortableMacroAssembler` (`asm/macro_assembler.rs`, ~160 methods: moves, loads/stores on `Address`
+  `[base + index*scale + disp]`, 32/64-bit ALU, overflow branches, compare+branch, select, doubles, prologue/epilogue,
+  `patchable_nop`/`jump_patch`, constant pool, cell relocations). AArch64 implements it in `asm/aarch64/`
+  (encoder `mod.rs` 1425 + `extended.rs` 597 + `macro_assembler.rs` 1272 lines). `asm::MacroAssembler` is picked by
+  `cfg(target_arch)` in `asm/mod.rs`; `asm::Architecture` enum has X86_64/AArch64.
+- Other arch spots: `codegen/named_storage.rs` (return address bytes: 0 like AArch64, `ra` is a register),
+  `asm/disassembler.rs` (debug only), `Libraries/LibJS/Rust/src/jit/translate.rs` (`RegisterDump` GPR/FPR counts +
+  frame pointer index), `jit/code.rs`, `jit/executable_memory.rs` (`__clear_cache` after writes: libgcc's riscv version
+  calls the `riscv_flush_icache` syscall for all harts, so it works as is).
+- CMake `Meta/CMake/cmake_options.cmake`: `ENABLE_JS_JIT` default only for x86_64/aarch64.
+- Flap: with the JIT, the **profiling** interpreter variant is also built (`Libraries/LibJS/Rust/build.rs`, skipped
+  when `!jit`), so the riscv64 Flap backend must handle the profiling variant (never built yet on riscv64).
+- LibGC `PrimitiveStorage.h`: riscv64 guard is 1 GiB, but JIT typed-array accesses need `cage_guard_size >= 2^32 * 8`
+  = 32 GiB (static_assert on other arches). With the JIT on riscv64 the guard must become 32 GiB (Sv39 budget: cage
+  64 + guard 32 + GC heap 32 GiB; measure render processes again).
+
+Steps:
+- [x] J1. `asm/riscv64/`: encoder (RV64GC: I, M, A, F, D, C not needed) + encoding tests against GNU as
+      (`riscv64-linux-gnu-as` in the container) or llvm-mc.
+- [x] J2. `riscv64::MacroAssembler` implementing `PortableMacroAssembler`. RISC-V specifics: no flags (overflow
+      checks via sequences: add32 → `addw` vs `add` compare; mul32 → `mul` + `sext.w` compare; add64 → sign trick),
+      conditional branches reach ±4 KiB only (emit inverted branch + `jal` or relax in `finish()`), `jal` ±1 MiB,
+      no select without Zicond (branch over a move), immediates 12-bit (materialize via `lui`/`addi` or constant pool),
+      `jump_patch` = one 4-byte `jal x0`.
+- [x] J3. Wire up: `Architecture::Riscv64`, `asm::MacroAssembler`, named_storage, RegisterDump, CMake default ON,
+      cage guard 32 GiB with the JIT.
+- [x] J4. Flap profiling variant on riscv64.
+- [x] J5. Test: `libjs_jit` unit tests (host-only parts), `test-js-jit` / `test-js-runtime` with `LIBJS_JIT` under
+      `qemu-riscv64` on the laptop (fast loop), then on the VisionFive 2.
+- [x] J6. Benchmark interpreter vs JIT on the board (e.g. Kraken/Octane-style scripts with `bin/js`).
+- Later: Zba/Zbb (sh1add/sh2add/sh3add, zext.w, clz/ctz) behind run-time detection (`riscv_hwprobe`).
+
+### 2026-12-09 — J1/J2 done: riscv64 assembler for the JS JIT
+- `Libraries/LibJS/JIT/Rust/src/asm/riscv64/`: `mod.rs` (encoder, `li` via the RISCVMatInt scheme, branch relaxation),
+  `macro_assembler.rs` (`PortableMacroAssembler`), `disassembler.rs` (listings / `dump-asm`), `tests.rs` (encodings
+  checked against GNU as 2.44, immediates simulated, relaxation, register sets).
+- Registers: scratch t4/t5/t6 + ft11; allocatable t0-t2, s1, a0-a7, s2-s11, t3 (pinned by codegen: s1 = VM, s2 = frame,
+  s3 = scratch); fp = s0, frame layout as on AArch64 (fp -> saved fp/ra pair, codegen addresses the frame from it).
+  Prologue/epilogue are sp-relative (the tests clobber fp in the body).
+- No flags: compares fused into branches; 32-bit compares sign-extend both operands (keeps signed *and* unsigned
+  order); 32-bit results zero-extended (`slli/srli 32`, Zba would make it one instruction); overflow checks via exact
+  64-bit results (32-bit) or slt tricks (64-bit); selects branchless (mask); floor/ceil via fcvt.l.d with rdn/rup +
+  exponent check; min/max with explicit NaN path.
+- Branches to unbound labels: 2 words (`FixupKind::RvBranchPair`), patched to `b<cond> target; nop` when within 4 KiB,
+  else `b<!cond> +8; jal target` (+-1 MiB). Constant pool via `auipc`+load (`FixupKind::RvPcrel`).
+- Compressed cells: 32-bit pool entries, new `RelocationKind::PoolCompressed` (RISC-V has no 32-bit immediates).
+- No 128-bit FPRs: trait const `PortableMacroAssembler::HAS_VECTOR_FPRS` (default true), codegen's
+  `emit_constant_fields_with_vector` drops the vector temp when false.
+- Tests: `asm/execution_tests_riscv64.rs` = the x86 execution tests with x86 register names mapped to RISC-V registers
+  of the same role (+ riscv versions of the frame/call tests + far branches). **Fast loop on the laptop with qemu**:
+  ```
+  S=/tmp/claude-1000/s/993877875082/scratchpad   # riscv64 sysroot copied from the container to $S/sysroot
+  Meta/riscv64/build.sh sh -c 'cd Libraries/LibJS/JIT/Rust && cargo test --no-run --target riscv64gc-unknown-linux-gnu'
+  qemu-riscv64 -L $S/sysroot target/riscv64gc-unknown-linux-gnu/debug/deps/libjs_jit-<hash> asm::
+  ```
+  (sysroot: `Meta/riscv64/build.sh sh -c 'tar -C /usr/riscv64-linux-gnu -cf - lib' | tar -C $S/sysroot -xf -`)
+  Results: all 88 asm tests and 268/269 crate tests pass under qemu-riscv64 (the one failure needed a disassembler,
+  added afterwards); host (x86_64) asm tests 97/97.
+- **Pitfall (2026-12-09):** never run two `Meta/riscv64/build.sh` / podman containers on the repo at the same time:
+  `-v $PWD:/src:Z` relabels the tree with the *newest* container's private SELinux label, and the running one then
+  gets "Permission denied" everywhere (a build failed like that). Run them one after the other.
+
+### 2026-12-09 — J3-J6 done: the JS JIT runs on the VisionFive 2
+- Wired up: `Architecture::Riscv64`, `asm::MacroAssembler` alias, named_storage (return address 0 bytes), RegisterDump
+  (32 GPRs/32 FPRs, fp = x8), icache flush via glibc `__riscv_flush_icache(start, end, 0)` (all harts),
+  `ENABLE_JS_JIT` default ON for Linux riscv64 (`Meta/riscv64/build.sh` passes `ENABLE_JS_JIT=${ENABLE_JS_JIT:-ON}`),
+  cage guard 32 GiB on riscv64 too. The Flap profiling interpreter variant built and worked without changes.
+- Bugs found on the board, all fixed:
+  1. **Address space**: each JIT compile thread's `Scratch` reserved 4 zones x 16 GiB; with the 64 GiB cage + 32 GiB
+     guard that exhausted Sv39's 256 GiB (peak 236 GiB anon, "mapping address space for a region failed").
+     `JIT/Rust/src/scratch.rs`: 2 GiB zones when `ak::address_space::address_space_is_small()`.
+  2. **Lowering FPRs**: codegen took "the first 3 allocatable FPRs" as lowering registers and asserted they are the
+     C argument FPRs (true on x86-64/AArch64, not on RISC-V: ft0-ft2 vs fa0-fa2). `lowering_fpr(i)` is now
+     `ARGUMENT_FPRS[i]` and those are taken out of the allocatable set (same registers on x86-64/AArch64).
+  3. **ToInt32 of NaN/Infinity** gave -1: `emit_float64_to_int32` relied on the truncation of NaN having a zero low
+     half (x86 gives i64::MIN, AArch64 0, RISC-V `fcvt.l.d` gives i64::MAX). The slow path now maps NaN to 0.
+  4. **ABI: 32-bit arguments**: the RISC-V calling convention has the *caller* sign-extend `i32`/`u32` arguments and
+     the callee relies on it; JIT code keeps 32-bit values zero-extended (`"abcdef".slice(-3, -1)` gave "ab").
+     `#[jit_abi]` (`LibJS/Rust/macros`) now also emits `<name>_riscv64_jit_entry` on riscv64, taking those as `u64`
+     and cutting them down; `jit_function_address!` returns that entry there. (No jit_abi function returns a 32-bit
+     integer, so return values need nothing.)
+  5. **Sandbox violation** in ladybird-render: "disallowed syscall unknown (259)" = `riscv_flush_icache`, which the
+     JIT's icache flush calls. `LibSandbox/Seccomp.cpp`: allowed in `allow_executable_memory_mappings()` (render,
+     video decoder, compositor) and named in the syscall name table. nu.nl, tweakers.net, wikipedia, github load
+     headless without violations.
+- Tests on the board, JIT on: `test-js-runtime` **9337 passed, 3 expected failures, 0 failed** (2389 suites, 8m17s;
+  this includes `gc-moving-cells.js` and all `jit/` tests). Host libjs_jit tests 381/381.
+- Benchmark (`bin/js bench.js`, ms, VisionFive 2, same checksums in both modes):
+
+  | workload      | JIT off | JIT on | speedup |
+  |---------------|--------:|-------:|--------:|
+  | int-loop      |   13966 |    520 |   26.9x |
+  | fib           |    4109 |    123 |   33.4x |
+  | float-math    |   11191 |    577 |   19.4x |
+  | array-sum     |   10621 |   1040 |   10.2x |
+  | typed-array   |   27448 |    564 |   48.7x |
+  | objects       |   13501 |    474 |   28.5x |
+  | property-poly |   10772 |    528 |   20.4x |
+  | closures      |    1876 |   1032 |    1.8x |
+  | string-build  |    1163 |    220 |    5.3x |
+  | sort          |    5021 |   4265 |    1.2x |
+  | nbody         |   20741 |   1119 |   18.5x |
+  | **total**     |  120409 |  10462 |   11.5x |
+- Next: browser with the JIT on real sites (tweakers.net, nu.nl) and the render-process address space with the 32 GiB
+  guard; Zba/Zbb; commits.
