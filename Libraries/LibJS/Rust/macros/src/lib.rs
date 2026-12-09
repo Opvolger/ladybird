@@ -45,16 +45,64 @@ pub fn jit_abi(attributes: TokenStream, item: TokenStream) -> TokenStream {
     system_v_function.sig.abi = Some(parse_quote!(extern "sysv64"));
     let visibility = &function.vis;
     let marker = jit_abi_marker(&function.sig.ident);
+    let riscv64_entry = riscv64_entry(&function);
     quote! {
         #[cfg(all(target_arch = "x86_64", windows))]
         #system_v_function
         #[cfg(not(all(target_arch = "x86_64", windows)))]
         #function
+        #[cfg(target_arch = "riscv64")]
+        #riscv64_entry
         #[doc(hidden)]
         #[allow(dead_code, non_upper_case_globals)]
         #visibility const #marker: () = ();
     }
     .into()
+}
+
+/// The name of the function that JIT code calls `function` through on RISC-V (see `riscv64_entry()`).
+fn riscv64_entry_name(function: &syn::Ident) -> syn::Ident {
+    format_ident!("{}_riscv64_jit_entry", function)
+}
+
+/// The function that JIT code calls `function` through on RISC-V, which takes the `i32` and `u32` arguments as `u64`s
+/// and cuts them down to their low halves. JIT code keeps 32-bit values zero-extended, as x86-64 and AArch64 do, but the
+/// RISC-V calling convention has the caller sign-extend them, and the callee may rely on that.
+fn riscv64_entry(function: &ItemFn) -> TokenStream2 {
+    let name = &function.sig.ident;
+    let entry = riscv64_entry_name(name);
+    let mut parameters = Vec::new();
+    let mut arguments = Vec::new();
+    for (index, input) in function.sig.inputs.iter().enumerate() {
+        let syn::FnArg::Typed(input) = input else {
+            return syn::Error::new_spanned(input, "jit_abi does not go on methods").to_compile_error();
+        };
+        let argument = format_ident!("argument_{}", index);
+        let ty = &input.ty;
+        let width = match &**ty {
+            syn::Type::Path(path) => path.path.get_ident().filter(|name| *name == "i32" || *name == "u32"),
+            _ => None,
+        };
+        match width {
+            Some(width) => {
+                parameters.push(quote! { #argument: u64 });
+                arguments.push(quote! { #argument as #width });
+            }
+            None => {
+                parameters.push(quote! { #argument: #ty });
+                arguments.push(quote! { #argument });
+            }
+        }
+    }
+    let output = &function.sig.output;
+    let visibility = &function.vis;
+    quote! {
+        #[doc(hidden)]
+        #[allow(unused_unsafe, clippy::cast_possible_truncation)]
+        #visibility unsafe extern "C" fn #entry(#(#parameters),*) #output {
+            unsafe { #name(#(#arguments),*) }
+        }
+    }
 }
 
 /// The address of a function that JIT code calls, as a `u64`, which only builds if the function has the `jit_abi`
@@ -70,10 +118,16 @@ pub fn jit_function_address(input: TokenStream) -> TokenStream {
     };
     let mut marker = function.clone();
     marker.segments.last_mut().expect("the path has a segment").ident = jit_abi_marker(&last.ident);
+    let mut riscv64_entry = function.clone();
+    riscv64_entry.segments.last_mut().expect("the path has a segment").ident = riscv64_entry_name(&last.ident);
     quote! {
         {
             const _: () = #marker;
-            #function as *const () as u64
+            #[cfg(target_arch = "riscv64")]
+            let address = #riscv64_entry as *const () as u64;
+            #[cfg(not(target_arch = "riscv64"))]
+            let address = #function as *const () as u64;
+            address
         }
     }
     .into()
