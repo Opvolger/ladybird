@@ -221,8 +221,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// `Float64ToInt32`: ToInt32 of a double. Doubles in the int64 range
     /// truncate to an int64 whose low half it is. For the others, x - floor(x
     /// / 2^32) * 2^32 is exact (they are integers, and every step is), and in
-    /// that range; it is NaN for NaN and the infinities, whose truncation has
-    /// a zero low half.
+    /// that range; it is NaN for NaN and the infinities, which are 0.
     pub(in crate::codegen) fn emit_float64_to_int32(&mut self, node: NodeId) {
         let (input, output) = (self.float_input(node, 0), self.output(node));
         let (large, done) = (self.masm.new_label(), self.masm.new_label());
@@ -241,6 +240,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.move_double_imm(constant, 2f64.powi(32));
         self.masm.mul_double(multiple, multiple, constant);
         self.masm.sub_double(multiple, input, multiple);
+        // NB: The truncation of NaN does not have a zero low half on every
+        //     target (RISC-V gives the largest int64).
+        self.masm.move_imm32(output, 0);
+        self.masm
+            .branch_double(DoubleCondition::Unordered, multiple, multiple, done);
         self.masm.truncate_double_to_int64(output, multiple);
         self.masm.move32(output, output);
         self.masm.bind(done);
