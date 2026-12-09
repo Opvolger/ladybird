@@ -34,21 +34,19 @@ public:
 #if ARCH(RISCV64)
     // NB: RISC-V processors that translate 39-bit virtual addresses only (Sv39) leave user space 256 GiB. There the
     //     cage is 64 GiB: WebAssembly memories live in it, and each memory32 reserves 8 GiB for its guard region, so it
-    //     holds 8 of them at once and leaves room for the threads' work zones and everything else. Processors that
-    //     translate 48 bits or more get the cage of the other 64-bit platforms. The interpreter reads the mask that
-    //     goes with the size from the VM. There is no JIT on RISC-V, so the guard only has to cover a masked
-    //     fixed-width access at the top edge.
+    //     holds 8 of them at once and leaves room for the guard below, the threads' work zones and everything else.
+    //     Processors that translate 48 bits or more get the cage of the other 64-bit platforms. The interpreter and the
+    //     JIT read the mask that goes with the size from the VM.
     static size_t default_cage_size();
-    static constexpr size_t cage_guard_size = 1ull * GiB;
 #else
     static constexpr size_t default_cage_size() { return 4ull * TiB; }
     static_assert(is_power_of_two(default_cage_size()));
+#endif
     // NB: JIT code accesses typed array elements at a masked offset plus a
     //     zero-extended 32-bit index scaled by at most 8, which this keeps in
     //     inaccessible memory past the cage.
     static constexpr size_t cage_guard_size = 32ull * GiB;
     static_assert(cage_guard_size >= (1ull << 32) * 8, "JIT typed array accesses reach a 32-bit index times 8 bytes past a masked offset");
-#endif
     static size_t cage_offset_mask() { return default_cage_size() - 1; }
     static constexpr size_t invalid_offset = NumericLimits<size_t>::max();
 

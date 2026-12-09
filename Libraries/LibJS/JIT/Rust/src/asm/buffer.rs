@@ -46,6 +46,15 @@ pub enum FixupKind {
     A64Branch14,
     /// AArch64 ADR: 21-bit byte offset split into immlo (29..31) and immhi (5..24).
     A64Adr21,
+    /// RISC-V JAL: J-type 21-bit byte offset (+-1 MiB).
+    RvJal,
+    /// RISC-V conditional branch to a label that was not bound yet, as two words: the branch (B-type, +-4 KiB) and a
+    /// placeholder. Patched to the branch and a `nop` when the label is within reach of the branch, and to the inverted
+    /// branch over a `jal` (+-1 MiB from the second word) otherwise.
+    RvBranchPair,
+    /// RISC-V `auipc` and the I-type instruction after it (a load), which together add a 32-bit byte offset to the
+    /// address of the `auipc`.
+    RvPcrel,
 }
 
 impl FixupKind {
@@ -58,6 +67,8 @@ impl FixupKind {
             FixupKind::A64Branch19 => ((1 << 18) - 1) * 4,
             FixupKind::A64Branch14 => ((1 << 13) - 1) * 4,
             FixupKind::A64Adr21 => (1 << 20) - 1,
+            FixupKind::RvJal | FixupKind::RvBranchPair => (1 << 20) - 2,
+            FixupKind::RvPcrel => i32::MAX as i64 - 0x800,
         }
     }
 
@@ -70,6 +81,8 @@ impl FixupKind {
             FixupKind::A64Branch19 => (1 << 18) * 4,
             FixupKind::A64Branch14 => (1 << 13) * 4,
             FixupKind::A64Adr21 => 1 << 20,
+            FixupKind::RvJal | FixupKind::RvBranchPair => 1 << 20,
+            FixupKind::RvPcrel => (1 << 31) + 0x800,
         }
     }
 
@@ -84,6 +97,8 @@ impl FixupKind {
         match self {
             FixupKind::X86Rel8 => at + 1,
             FixupKind::X86Rel32 => at + 4,
+            // NB: The `jal` of a long branch is the second word.
+            FixupKind::RvBranchPair => at + 4,
             _ => at,
         }
     }
@@ -381,8 +396,51 @@ impl<'a> CodeBuffer<'a> {
                 let immhi = (distance >> 2) as u32 & 0x7ffff;
                 self.write_u32(at, word | (immlo << 29) | (immhi << 5));
             }
+            FixupKind::RvJal => {
+                let word = self.read_u32(at) & 0xfff;
+                self.write_u32(at, word | riscv_j_immediate(distance));
+            }
+            FixupKind::RvBranchPair => {
+                let branch = self.read_u32(at) & RISCV_B_IMMEDIATE_KEEP;
+                let short_distance = distance + 4;
+                if (-4096..4096).contains(&short_distance) {
+                    self.write_u32(at, branch | riscv_b_immediate(short_distance));
+                    self.write_u32(at + 4, RISCV_NOP);
+                } else {
+                    // The inverted condition (funct3 bit 12) skips the `jal`.
+                    self.write_u32(at, (branch ^ (1 << 12)) | riscv_b_immediate(8));
+                    self.write_u32(at + 4, RISCV_JAL_X0 | riscv_j_immediate(distance));
+                }
+            }
+            FixupKind::RvPcrel => {
+                let low = (distance << 52) >> 52;
+                let high = (distance - low) as u32 & 0xffff_f000;
+                let auipc = self.read_u32(at) & 0xfff;
+                self.write_u32(at, auipc | high);
+                let load = self.read_u32(at + 4) & 0x000f_ffff;
+                self.write_u32(at + 4, load | ((low as u32 & 0xfff) << 20));
+            }
         }
     }
+}
+
+/// `addi x0, x0, 0`.
+pub(crate) const RISCV_NOP: u32 = 0x0000_0013;
+/// `jal x0, 0`.
+pub(crate) const RISCV_JAL_X0: u32 = 0x0000_006f;
+/// The bits of a B-type instruction that are not its immediate.
+pub(crate) const RISCV_B_IMMEDIATE_KEEP: u32 = 0x01ff_f07f;
+
+/// The immediate bits of a RISC-V B-type instruction for an even byte offset in [-4096, 4096).
+pub(crate) const fn riscv_b_immediate(offset: i64) -> u32 {
+    let offset = offset as u32;
+    (((offset >> 12) & 1) << 31) | (((offset >> 5) & 0x3f) << 25) | (((offset >> 1) & 0xf) << 8) | (((offset >> 11) & 1) << 7)
+}
+
+/// The immediate bits of a RISC-V J-type instruction for an even byte offset in [-1 MiB, 1 MiB).
+pub(crate) const fn riscv_j_immediate(offset: i64) -> u32 {
+    let offset = offset as u32;
+    (((offset >> 20) & 1) << 31) | (((offset >> 1) & 0x3ff) << 21) | (((offset >> 11) & 1) << 20) | (((offset >> 12) & 0xff) << 12)
 }
 
 #[cfg(test)]

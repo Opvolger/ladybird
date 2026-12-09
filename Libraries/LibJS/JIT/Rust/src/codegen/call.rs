@@ -1947,6 +1947,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         vector: Option<Fpr>,
         overwritten: &[u32],
     ) -> Result<(), CompileFailure> {
+        let vector = vector.filter(|_| M::HAS_VECTOR_FPRS);
         fields.sort_unstable_by_key(|(offset, _, _)| *offset);
         let cell_fields = take_cell_fields(self.work, self.cell_encoding, fields)?;
         // The cell's own store below writes the whole field, so the zero it leaves in `fields` needn't be stored.

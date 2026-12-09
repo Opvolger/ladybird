@@ -142,7 +142,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     fn emit_storage_growth_subroutine(&mut self, registers: &[Gpr]) {
         let return_address_bytes = match M::ARCHITECTURE {
             Architecture::X86_64 => 8,
-            Architecture::AArch64 => 0,
+            Architecture::AArch64 | Architecture::Riscv64 => 0,
         };
         let info = self.runtime.array_allocation;
         let objects = self.runtime.object_allocation;

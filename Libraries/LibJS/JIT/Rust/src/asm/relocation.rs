@@ -87,6 +87,9 @@ pub enum RelocationKind {
     /// A `movz` and a `movk` of a 32-bit register on AArch64, whose 16-bit immediates are the low and the high half of
     /// the compressed pointer of the cell.
     Aarch64CompressedMove = 3,
+    /// A little-endian 32-bit entry of the constant pool that is the compressed pointer of the cell (RISC-V, whose
+    /// instructions have no 32-bit immediates, loads compressed pointers from the pool).
+    PoolCompressed = 4,
 }
 
 impl RelocationKind {
@@ -96,6 +99,7 @@ impl RelocationKind {
             1 => RelocationKind::PoolValue,
             2 => RelocationKind::X86CompressedImmediate,
             3 => RelocationKind::Aarch64CompressedMove,
+            4 => RelocationKind::PoolCompressed,
             _ => unreachable!("{word} is no kind of relocation"),
         }
     }
@@ -104,7 +108,7 @@ impl RelocationKind {
     pub const fn size(self) -> usize {
         match self {
             RelocationKind::PoolAddress | RelocationKind::PoolValue | RelocationKind::Aarch64CompressedMove => 8,
-            RelocationKind::X86CompressedImmediate => 4,
+            RelocationKind::X86CompressedImmediate | RelocationKind::PoolCompressed => 4,
         }
     }
 }
@@ -230,8 +234,10 @@ impl CellEncoding {
         match kind {
             RelocationKind::PoolAddress => word,
             RelocationKind::PoolValue => self.address_of_value(word),
-            RelocationKind::X86CompressedImmediate | RelocationKind::Aarch64CompressedMove => {
-                unreachable!("compressed pointers are not in the pool")
+            RelocationKind::X86CompressedImmediate
+            | RelocationKind::Aarch64CompressedMove
+            | RelocationKind::PoolCompressed => {
+                unreachable!("compressed pointers are not 64-bit pool entries")
             }
         }
     }
@@ -315,7 +321,9 @@ impl<'w> EmbeddedCells<'w> {
         for (offset, kind) in places {
             let bytes = &code[*offset as usize..];
             let found = match kind {
-                RelocationKind::X86CompressedImmediate | RelocationKind::Aarch64CompressedMove => {
+                RelocationKind::X86CompressedImmediate
+                | RelocationKind::Aarch64CompressedMove
+                | RelocationKind::PoolCompressed => {
                     let compressed = compressed_at(*kind, bytes);
                     by_compressed
                         .binary_search_by_key(&compressed, |(compressed, _)| *compressed)
@@ -350,7 +358,9 @@ fn aarch64_instruction(bytes: &[u8], index: usize) -> u32 {
 /// The compressed pointer that `bytes`, the bytes of the code at a relocation of a compressed kind, hold.
 pub fn compressed_at(kind: RelocationKind, bytes: &[u8]) -> u32 {
     match kind {
-        RelocationKind::X86CompressedImmediate => u32::from_le_bytes(bytes[..4].try_into().expect("4 bytes")),
+        RelocationKind::X86CompressedImmediate | RelocationKind::PoolCompressed => {
+            u32::from_le_bytes(bytes[..4].try_into().expect("4 bytes"))
+        }
         RelocationKind::Aarch64CompressedMove => {
             let half = |index| (aarch64_instruction(bytes, index) & AARCH64_MOVE_WIDE_IMMEDIATE_MASK) >> 5;
             half(0) | (half(1) << 16)
@@ -372,7 +382,9 @@ pub fn relocated_bytes(kind: RelocationKind, bytes: &[u8], address: u64, encodin
             assert_eq!(offset & !encoding.value_offset_mask, 0, "cells are in the heap region");
             result = ((value & !encoding.value_offset_mask) | offset).to_le_bytes();
         }
-        RelocationKind::X86CompressedImmediate => result[..4].copy_from_slice(&compressed.to_le_bytes()),
+        RelocationKind::X86CompressedImmediate | RelocationKind::PoolCompressed => {
+            result[..4].copy_from_slice(&compressed.to_le_bytes());
+        }
         RelocationKind::Aarch64CompressedMove => {
             for (index, half) in [compressed & 0xffff, compressed >> 16].into_iter().enumerate() {
                 let instruction = (aarch64_instruction(bytes, index) & !AARCH64_MOVE_WIDE_IMMEDIATE_MASK)

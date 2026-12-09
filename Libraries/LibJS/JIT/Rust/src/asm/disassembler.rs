@@ -51,6 +51,7 @@ pub fn for_each_instruction(
     match architecture {
         Architecture::X86_64 => x86_64_instructions(&code[..data_offset], &mut visit_instruction),
         Architecture::AArch64 => aarch64_instructions(&code[..data_offset], &mut visit_instruction),
+        Architecture::Riscv64 => riscv64_instructions(&code[..data_offset], &mut visit_instruction),
     }
     let first_constant = data_offset.next_multiple_of(8);
     let mut text = InstructionText::new();
@@ -146,6 +147,25 @@ impl fmt::Write for InstructionText {
 impl iced_x86::FormatterOutput for InstructionText {
     fn write(&mut self, text: &str, _kind: iced_x86::FormatterTextKind) {
         let _ = fmt::Write::write_str(self, text);
+    }
+}
+
+/// RISC-V code, decoded by `riscv64::disassemble()`.
+fn riscv64_instructions(code: &[u8], visit: &mut impl FnMut(DisassembledInstruction<'_>)) {
+    let mut text = InstructionText::new();
+    for (index, chunk) in code.chunks(4).enumerate() {
+        text.clear();
+        let mut word = [0u8; 4];
+        word[..chunk.len()].copy_from_slice(chunk);
+        let offset = 4 * index;
+        let target = super::riscv64::disassemble(u32::from_le_bytes(word), offset as u64, &mut text);
+        visit(DisassembledInstruction {
+            offset,
+            length: chunk.len(),
+            text: text.as_str(),
+            constant: None,
+            pc_relative_target: target.map(|target| target as usize),
+        });
     }
 }
 
