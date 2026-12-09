@@ -1041,6 +1041,9 @@ static char const* syscall_name(long syscall_number)
 #ifdef __NR_restart_syscall
         CASE_SYSCALL_NAME(restart_syscall);
 #endif
+#ifdef __NR_riscv_flush_icache
+        CASE_SYSCALL_NAME(riscv_flush_icache);
+#endif
 #ifdef __NR_rmdir
         CASE_SYSCALL_NAME(rmdir);
 #endif
@@ -2754,6 +2757,13 @@ void SeccompPolicy::allow_executable_memory_mappings()
     append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1));
     append(SECCOMP_ALLOW);
     append(SECCOMP_LOAD_SYSCALL_NR);
+
+#ifdef __NR_riscv_flush_icache
+    // RISC-V does not keep the instruction cache coherent with stores: code that writes instructions, like a JIT,
+    // flushes it with riscv_flush_icache(), which __riscv_flush_icache() and __clear_cache() call.
+    append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_riscv_flush_icache, 0, 1));
+    append(SECCOMP_ALLOW);
+#endif
 }
 
 void SeccompPolicy::allow_writable_executable_memory_mappings()
