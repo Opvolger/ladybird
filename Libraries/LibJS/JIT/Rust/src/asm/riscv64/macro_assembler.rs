@@ -24,7 +24,6 @@ use super::super::JumpPatch;
 use super::super::Label;
 use super::super::MachineFrame;
 use super::super::PortableMacroAssembler;
-use super::super::Scale;
 use super::super::Width;
 use super::super::Width::W32;
 use super::super::Width::W64;
@@ -102,12 +101,8 @@ impl MacroAssembler<'_> {
     fn legalize(&mut self, address: &Address) -> (Gpr, i32) {
         let mut base = address.base;
         if let Some((index, scale)) = address.index {
-            if scale == Scale::One {
-                self.assembler.add(ADDRESS_SCRATCH, base, index);
-            } else {
-                self.assembler.slli(ADDRESS_SCRATCH, index, u32::from(scale.log2()));
-                self.assembler.add(ADDRESS_SCRATCH, ADDRESS_SCRATCH, base);
-            }
+            self.assembler
+                .scaled_add(ADDRESS_SCRATCH, index, u32::from(scale.log2()), base);
             base = ADDRESS_SCRATCH;
         }
         let displacement = i64::from(address.displacement);
@@ -842,12 +837,8 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     fn load_effective_address(&mut self, dst: Gpr, address: &Address) {
         let mut base = address.base;
         if let Some((index, scale)) = address.index {
-            if scale == Scale::One {
-                self.assembler.add(ADDRESS_SCRATCH, base, index);
-            } else {
-                self.assembler.slli(ADDRESS_SCRATCH, index, u32::from(scale.log2()));
-                self.assembler.add(ADDRESS_SCRATCH, ADDRESS_SCRATCH, base);
-            }
+            self.assembler
+                .scaled_add(ADDRESS_SCRATCH, index, u32::from(scale.log2()), base);
             base = ADDRESS_SCRATCH;
         }
         let displacement = i64::from(address.displacement);

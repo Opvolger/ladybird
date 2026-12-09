@@ -102,6 +102,16 @@ pub fn disassemble(word: u32, pc: u64, out: &mut impl Write) -> Option<u64> {
             let name = if funct3 == 2 { "fsw" } else { "fsd" };
             let _ = write!(out, "{name} {}, {}({})", f(rs2), s_immediate, x(rs1));
         }
+        0x3b if funct7 == 4 && funct3 == 0 => {
+            if rs2 == 0 {
+                let _ = write!(out, "zext.w {}, {}", x(rd), x(rs1));
+            } else {
+                let _ = write!(out, "add.uw {}, {}, {}", x(rd), x(rs1), x(rs2));
+            }
+        }
+        0x33 if funct7 == 0x10 && matches!(funct3, 2 | 4 | 6) => {
+            let _ = write!(out, "sh{}add {}, {}, {}", funct3 / 2, x(rd), x(rs1), x(rs2));
+        }
         0x33 | 0x3b => {
             let word_suffix = if opcode == 0x3b { "w" } else { "" };
             let name = match (funct7, funct3) {

@@ -238,9 +238,51 @@ const fn b_type(branch: Branch, rs1: Gpr, rs2: Gpr) -> u32 {
 /// Conditional branches reach +-4 KiB. A branch to a bound label emits the short form when it reaches and the inverted
 /// branch over a `jal` otherwise; a branch to a label not bound yet takes two words, which the fixup turns into either
 /// form once the label is bound (see `FixupKind::RvBranchPair`).
+///
+/// It uses the instructions of the Zba extension when the processor has them (see `has_zba()`).
 #[derive(Debug)]
 pub struct Assembler<'a> {
     buffer: CodeBuffer<'a>,
+    zba: bool,
+}
+
+/// Whether the processors of the machine have the Zba extension (address generation: `add.uw` and `sh1add`-`sh3add`),
+/// as the kernel reports it. glibc's `__riscv_hwprobe()` answers from the vDSO.
+#[cfg(target_arch = "riscv64")]
+pub fn has_zba() -> bool {
+    use core::sync::atomic::{AtomicU8, Ordering};
+
+    #[repr(C)]
+    struct Pair {
+        key: i64,
+        value: u64,
+    }
+    unsafe extern "C" {
+        fn __riscv_hwprobe(pairs: *mut Pair, pair_count: usize, cpu_count: usize, cpus: *mut u64, flags: u32) -> i32;
+    }
+    const RISCV_HWPROBE_KEY_IMA_EXT_0: i64 = 4;
+    const RISCV_HWPROBE_EXT_ZBA: u64 = 1 << 3;
+    // NB: 0 until the first call asks the kernel, then 1 without Zba and 2 with it.
+    static HAS_ZBA: AtomicU8 = AtomicU8::new(0);
+    match HAS_ZBA.load(Ordering::Relaxed) {
+        0 => {}
+        known => return known == 2,
+    }
+    let mut pair = Pair {
+        key: RISCV_HWPROBE_KEY_IMA_EXT_0,
+        value: 0,
+    };
+    // SAFETY: One pair, for all processors (no CPU set).
+    let result = unsafe { __riscv_hwprobe(&raw mut pair, 1, 0, core::ptr::null_mut(), 0) };
+    let has_zba = result == 0 && pair.key == RISCV_HWPROBE_KEY_IMA_EXT_0 && pair.value & RISCV_HWPROBE_EXT_ZBA != 0;
+    HAS_ZBA.store(if has_zba { 2 } else { 1 }, Ordering::Relaxed);
+    has_zba
+}
+
+/// Code for other hosts (tests) uses the base instructions alone.
+#[cfg(not(target_arch = "riscv64"))]
+pub fn has_zba() -> bool {
+    false
 }
 
 impl<'a> Assembler<'a> {
@@ -248,7 +290,18 @@ impl<'a> Assembler<'a> {
     pub fn new(code: &'a mut Column<u8>, work: &'a Zone) -> Self {
         Self {
             buffer: CodeBuffer::new(code, work),
+            zba: has_zba(),
         }
+    }
+
+    /// Whether this assembler uses the instructions of the Zba extension.
+    pub fn uses_zba(&self) -> bool {
+        self.zba
+    }
+
+    /// Makes this assembler use the instructions of the Zba extension, or not, whatever the processor has.
+    pub fn set_uses_zba(&mut self, zba: bool) {
+        self.zba = zba;
     }
 
     pub fn offset(&self) -> usize {
@@ -358,6 +411,19 @@ impl<'a> Assembler<'a> {
 
     pub fn addw(&mut self, rd: Gpr, rs1: Gpr, rs2: Gpr) {
         self.op32(0, 0, rd, rs1, rs2);
+    }
+
+    // Zba.
+
+    /// `add.uw rd, rs1, rs2`: rd = zero-extended low 32 bits of rs1 + rs2 (Zba).
+    pub fn add_uw(&mut self, rd: Gpr, rs1: Gpr, rs2: Gpr) {
+        self.op32(0, 4, rd, rs1, rs2);
+    }
+
+    /// `sh<shift>add rd, rs1, rs2`: rd = (rs1 << shift) + rs2, for a shift of 1 to 3 (Zba).
+    pub fn shift_add(&mut self, shift: u32, rd: Gpr, rs1: Gpr, rs2: Gpr) {
+        assert!((1..=3).contains(&shift));
+        self.op(shift * 2, 0x10, rd, rs1, rs2);
     }
 
     pub fn subw(&mut self, rd: Gpr, rs1: Gpr, rs2: Gpr) {
@@ -472,8 +538,26 @@ impl<'a> Assembler<'a> {
 
     /// `zext.w rd, rs`: zero-extends the low 32 bits (two instructions without Zba).
     pub fn zext_w(&mut self, rd: Gpr, rs: Gpr) {
-        self.slli(rd, rs, 32);
-        self.srli(rd, rd, 32);
+        if self.zba {
+            self.add_uw(rd, rs, ZERO);
+        } else {
+            self.slli(rd, rs, 32);
+            self.srli(rd, rd, 32);
+        }
+    }
+
+    /// rd = (index << shift) + base, in one instruction with Zba when the shift is 1 to 3. `rd` may be `index`, but
+    /// not `base` unless the shift is 0.
+    pub fn scaled_add(&mut self, rd: Gpr, index: Gpr, shift: u32, base: Gpr) {
+        match shift {
+            0 => self.add(rd, base, index),
+            1..=3 if self.zba => self.shift_add(shift, rd, index, base),
+            _ => {
+                debug_assert!(rd != base, "the shift would clobber the base");
+                self.slli(rd, index, shift);
+                self.add(rd, rd, base);
+            }
+        }
     }
 
     /// `neg rd, rs`.
