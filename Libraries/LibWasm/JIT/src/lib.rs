@@ -10,6 +10,9 @@
 //! the runtime needs to install and run it. It touches no heap and no store, so it runs on any thread. See
 //! `ARCHITECTURE.md` for how it works.
 
+// NB: Without a code generator, most of the compiler goes unused.
+#![cfg_attr(not(any(target_arch = "x86_64", target_arch = "aarch64")), allow(dead_code))]
+
 // NB: The assemblers are libjs_jit's, until both JITs share them from a crate of their own. The test helpers of the
 //     assemblers' own tests are for libjs_jit's tests.
 #[cfg_attr(test, allow(dead_code))]
@@ -29,6 +32,9 @@ pub mod runtime;
 pub mod stubs;
 #[cfg(target_arch = "aarch64")]
 #[path = "stubs_aarch64.rs"]
+pub mod stubs;
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+#[path = "stubs_none.rs"]
 pub mod stubs;
 pub mod table;
 

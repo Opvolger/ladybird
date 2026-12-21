@@ -74,6 +74,14 @@ fn interpreter_assembly_matches_snapshots() {
     compare_or_rebaseline("aarch64.S", &compile_interpreter(Architecture::Aarch64));
 }
 
+/// RISC-V has no snapshot, but its backend takes its instruction contracts from AArch64's, so it must keep compiling
+/// the interpreter when those change.
+#[test]
+fn compiles_the_interpreter_for_riscv64() {
+    let assembly = compile_interpreter(Architecture::Riscv64);
+    assert!(assembly.contains("asm_handler_Mov:"));
+}
+
 /// Handlers move the stack pointer around their calls, so a stack walk can only find the frame through rbp.
 #[test]
 fn describes_the_windows_frame_by_its_frame_register() {

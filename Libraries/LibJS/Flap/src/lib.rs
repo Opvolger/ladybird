@@ -63,6 +63,7 @@ pub use target::ir::{AllocatedProgram, MachineProgram, Program as TargetProgram}
 pub enum Architecture {
     X86_64,
     Aarch64,
+    Riscv64,
 }
 
 /// The object-file conventions expected by the generated assembly.
@@ -678,6 +679,7 @@ impl Compiler {
         let text = match self.options.target.architecture {
             Architecture::X86_64 => target::x86_64::generate(machine, &self.options),
             Architecture::Aarch64 => target::aarch64::generate(machine, &self.options),
+            Architecture::Riscv64 => target::riscv64::generate(machine, &self.options),
         };
         Ok(Assembly { text })
     }

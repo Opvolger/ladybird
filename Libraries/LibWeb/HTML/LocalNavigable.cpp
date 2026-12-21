@@ -1621,7 +1621,7 @@ void PendingDocument::initialize_document()
 {
     auto type = m_algorithm == DocumentLoadingAlgorithm::XML ? DOM::Document::Type::XML : DOM::Document::Type::HTML;
     auto const& transport = m_response_to_load->network_transport();
-    m_document = DOM::Document::create_and_initialize(type, m_content_type, *m_navigation_params, transport.has_value() ? transport->handle : nullptr).release_value_but_fixme_should_propagate_errors();
+    m_document = DOM::Document::create_and_initialize(type, m_content_type, *m_navigation_params, transport.has_value() ? RefPtr<Fetch::Engine::NetworkTransportHandle> { transport->handle } : nullptr).release_value_but_fixme_should_propagate_errors();
 
     // Let the body arrive while the displayed document unloads, rather than after.
     if (transport.has_value())

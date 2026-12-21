@@ -84,6 +84,7 @@ fn target() -> Target {
     let architecture = match architecture.as_str() {
         "x86_64" => flapc::Architecture::X86_64,
         "aarch64" => flapc::Architecture::Aarch64,
+        "riscv64" => flapc::Architecture::Riscv64,
         other => panic!("the interpreter does not support {other}"),
     };
     let is_apple = os == "macos" || os == "ios";

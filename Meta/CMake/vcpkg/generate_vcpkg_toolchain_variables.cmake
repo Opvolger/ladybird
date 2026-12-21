@@ -2,11 +2,21 @@
 # build and the vcpkg build.
 set(EXTRA_VCPKG_VARIABLES "")
 if (NOT WIN32)
+    # When cross-compiling, the host triplet builds tools that run on the build machine, so the project's compiler
+    # is only for the target triplet. The host triplet keeps vcpkg's default compiler.
+    set(is_cross_triplet FALSE)
+    if (DEFINED VCPKG_TARGET_TRIPLET AND DEFINED VCPKG_HOST_TRIPLET AND NOT VCPKG_TARGET_TRIPLET STREQUAL VCPKG_HOST_TRIPLET)
+        set(is_cross_triplet TRUE)
+        string(APPEND EXTRA_VCPKG_VARIABLES "if (TARGET_TRIPLET STREQUAL \"${VCPKG_TARGET_TRIPLET}\")\n")
+    endif()
     if (NOT "${CMAKE_C_COMPILER}" STREQUAL "")
         string(APPEND EXTRA_VCPKG_VARIABLES "set(ENV{CC} ${CMAKE_C_COMPILER})\n")
     endif()
     if (NOT "${CMAKE_CXX_COMPILER}" STREQUAL "")
         string(APPEND EXTRA_VCPKG_VARIABLES "set(ENV{CXX} ${CMAKE_CXX_COMPILER})\n")
+    endif()
+    if (is_cross_triplet)
+        string(APPEND EXTRA_VCPKG_VARIABLES "endif()\n")
     endif()
 elseif (CMAKE_C_COMPILER MATCHES "clang-cl")
     find_program(clang_cl_path "${CMAKE_C_COMPILER}" NO_CACHE REQUIRED)

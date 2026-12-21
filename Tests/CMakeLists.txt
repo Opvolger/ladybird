@@ -77,6 +77,11 @@ if (NOT WIN32)
         list(APPEND rust_test_env "LADYBIRD_LIBRARY_DIRECTORY=$<TARGET_FILE_DIR:LibMediaCodecs>")
     endif()
     list(APPEND rust_test_env "LADYBIRD_BUILD_DIRECTORY=${rust_test_cpp_library_directory}")
+    # The JavaScript JIT has backends for x86-64 and AArch64 only, and its crate does not build without one.
+    set(rust_jit_test_exclusions)
+    if (NOT ENABLE_JS_JIT)
+        list(APPEND rust_jit_test_exclusions --exclude libjs_jit)
+    endif()
 
     # --all-targets leaves out doctests. The workspace has none that run, but scheduling them would still make Cargo
     # compile the plain library of every crate, on top of its unit test binary.
@@ -90,6 +95,7 @@ if (NOT WIN32)
                 --target "${RUST_TARGET_TRIPLE}"
                 --all-targets
                 ${rust_test_exclusions}
+                ${rust_jit_test_exclusions}
                 --exclude libwasm_engine
                 --exclude libwasm_jit
     )

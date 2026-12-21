@@ -31,6 +31,7 @@ pub(crate) fn select_program(
                     &mut handler.instructions,
                     super::registers::aarch64::X20,
                 ),
+                Architecture::Riscv64 => {}
             }
             orient_commutative_updates(&mut handler.instructions);
             split_rematerializable_live_ranges_across_calls(&mut handler.instructions);

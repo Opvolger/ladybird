@@ -103,7 +103,9 @@ pub fn raw_native_return_convention(target: Target) -> RawNativeReturnConvention
     match (target.architecture, target.object_format) {
         (_, ObjectFormat::Coff) | (Architecture::X86_64, ObjectFormat::MachO) => RawNativeReturnConvention::OutPointer,
         (Architecture::X86_64, ObjectFormat::Elf)
-        | (Architecture::Aarch64, ObjectFormat::Elf | ObjectFormat::MachO) => RawNativeReturnConvention::Registers,
+        | (Architecture::Aarch64 | Architecture::Riscv64, ObjectFormat::Elf | ObjectFormat::MachO) => {
+            RawNativeReturnConvention::Registers
+        }
     }
 }
 

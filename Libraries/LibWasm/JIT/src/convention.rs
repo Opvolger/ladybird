@@ -41,12 +41,13 @@
 
 use crate::ir::Type;
 
-#[cfg(target_arch = "aarch64")]
+// NB: Targets without a code generator take AArch64's register model; no code is generated for them.
+#[cfg(not(target_arch = "x86_64"))]
 mod aarch64;
 #[cfg(target_arch = "x86_64")]
 mod x86_64;
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 pub use aarch64::*;
 #[cfg(target_arch = "x86_64")]
 pub use x86_64::*;

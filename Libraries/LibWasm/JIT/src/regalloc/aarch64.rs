@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! The constraints of nodes on AArch64. Instructions have three operands and no fixed registers, and code generation
+//! The constraints of nodes on AArch64, which targets without a code generator use as well. Instructions have three operands and no fixed registers, and code generation
 //! puts any constant that does not fit an immediate into a scratch register, so constants may be inputs anywhere a
 //! lowering takes one.
 
@@ -78,6 +78,7 @@ pub(super) fn constraints(func: &Func, value: Value) -> Constraints {
             _ => [Temp::None, Temp::None],
         };
     }
+    #[cfg(target_arch = "aarch64")]
     if matches!(
         node.op,
         Op::Shuffle | Op::VectorUnary | Op::VectorBinary | Op::VectorTernary

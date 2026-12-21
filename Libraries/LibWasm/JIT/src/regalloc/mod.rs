@@ -22,14 +22,14 @@
 //!   values into place, as parallel moves.
 //!   Edges from blocks with several successors that need moves get a stub of their own in code generation.
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 mod aarch64;
 pub mod liveness;
 pub mod verify;
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 use aarch64::constraints;
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 pub use aarch64::fits_immediate;
 
 #[cfg(target_arch = "x86_64")]
