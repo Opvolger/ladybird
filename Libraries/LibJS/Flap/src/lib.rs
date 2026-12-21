@@ -933,6 +933,7 @@ handler Widen(dst: out Operand, src: in Operand) {
                     assert!(assembly.contains("sdiv x"));
                     assert!(assembly.contains("msub x"));
                 }
+                Architecture::Riscv64 => unreachable!(),
             }
         }
     }
@@ -988,6 +989,7 @@ handler Outer() {
                     assert!(assembly.contains("uxtw #3"), "{assembly}");
                     assert!(assembly.contains(", x9, xzr, ne"), "{assembly}");
                 }
+                Architecture::Riscv64 => unreachable!(),
             }
         }
     }

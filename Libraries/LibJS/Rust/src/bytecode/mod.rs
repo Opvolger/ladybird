@@ -46,6 +46,8 @@ pub mod feedback;
 #[cfg(not(test))]
 pub mod flushing;
 pub mod instruction;
+// NB: Only the dump uses it, which unit tests leave out, and its own tests, which only exist where it has a disassembler.
+#[cfg(any(not(test), target_arch = "x86_64", target_arch = "aarch64"))]
 mod native_disassembler;
 pub mod operand;
 #[cfg(not(test))]

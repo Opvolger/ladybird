@@ -371,6 +371,20 @@ fn tells_where_the_code_that_runs_with_the_entry_frame_set_up_starts_and_ends() 
 }
 
 #[test]
+fn defines_the_start_of_the_body_on_riscv64() {
+    let target = Target {
+        architecture: Architecture::Riscv64,
+        object_format: ObjectFormat::Elf,
+    };
+    let assembly = compile_for(target, PROGRAM).unwrap();
+    let code = code_at(&assembly, "CSYM(wasm_interpreter):\n");
+    let (_, body) = code.split_once(".Lbody:\n").unwrap_or_else(|| panic!("{code}"));
+    assert!(body.starts_with("    mv s7, a0"), "{body}");
+    let table = "CSYM(wasm_interpreter_body):\n    .quad .Lbody\n    .quad .Lexit\n";
+    assert!(assembly.contains(table), "{assembly}");
+}
+
+#[test]
 fn makes_the_labels_inside_the_interpreter_alternate_entries_in_mach_o() {
     for architecture in [Architecture::Aarch64, Architecture::X86_64] {
         let target = |object_format| Target {

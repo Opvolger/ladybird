@@ -225,7 +225,77 @@ How it works:
   - data: page with HTML/CSS/JS/canvas renders correctly.
   - https://ladybird.org/ renders completely (network, TLS, images, web fonts) at 1024 px wide.
 - TODO / known issues:
-  - User agent says "Linux x86_64" (hardcoded somewhere).
-  - Rust unit-test step (`Tests/rust-tests.stamp`) fails (libjs_jit pulled in; libgfx_rust tests miss libfreetype).
-  - Wasm interpreter is not built for riscv64 (needs numeric/vector/atomic ops in the Flap backend).
+  - ~~User agent says "Linux x86_64"~~ — intentional, see 2026-12-08.
+  - ~~Rust unit-test step fails~~ — fixed 2026-12-08.
+  - ~~Wasm interpreter is not built for riscv64~~ — done 2026-12-08.
   - Performance not measured yet; zext/sext sequences could use Zba/Zbb (U74 has them) behind a flag.
+
+### 2026-12-08 — committed; user agent; WebAssembly interpreter for riscv64
+- Committed everything so far on `feature/risc-v-support` (e8946a2ff13).
+- User agent: **not a bug**. `Libraries/LibWebCommon/Loader/UserAgent.h` deliberately freezes the UA platform
+  token to `X11; Linux x86_64` on every Linux (servers sniff it, as Chrome does on ARM). `navigator.platform` already
+  reports `Linux riscv64` via `ARCH(RISCV64)`. Nothing to change.
+- Without the Flap Wasm interpreter every Wasm call traps (`TRAP_RUNTIME`), so Wasm needs the riscv64 Flap backend
+  for the `WebAssembly` profile (`Libraries/LibWasm/Interpreter/interpreter.flap`, ~9000 lines):
+  - `Libraries/LibJS/Flap/src/target/riscv64/wasm.rs` (new): numeric ops (div/rem via M ext; clz/ctz/popcnt in
+    software since rv64gc has no Zbb; trunc/nearest/ceil/floor via fcvt with rounding modes + |x| < 2^52 check),
+    atomics (A ext: amoswap/amoadd .aqrl, lr/sc for cmpxchg, masked lr.w/sc.w loops for 8/16-bit), secondary
+    dispatch tables (0xfb..0xff), ordered float branches.
+  - **v128 without a V extension**: the allocator keeps v128 values in FPRs (shared with f64, as on AArch64). On
+    riscv64 each allocatable FPR (fa0..fa3) has a 16-byte *shadow slot* in a "vector file" inside the Wasm entry frame
+    (128 bytes: 4 register slots + 4 scratch slots), pointed at by s6 (unused by the Wasm profile). Vector ops,
+    v128 loads/stores/spills (`MemoryWidth::Vector`) and vector moves (new `MoveVector` opcode, picked at selection
+    when an operand is a Vector-class vreg) work on those slots lane by lane with t5/t6/ra and ft8..ft11, reproducing
+    the SSE semantics the ops are specified by (pshufb, packsswb, minps NaN rules, cvttps2dq's 0x80000000, ...).
+    Slow but correct; nested entries get their own vector file.
+  - `riscv64.rs`: Wasm entry `wasm_interpreter(ip, argument)` / exit (240-byte frame, spill area like AArch64).
+  - `Libraries/LibWasm/Engine/build.rs`: map `riscv64` (ELF) to the Flap backend; no `wasm_suspendable_calls` on
+    riscv64 (AK's secondary stacks have no riscv64 port yet — only JSPI-style suspension needs them).
+  - `Libraries/LibWasm/Engine/src/runtime/interpreter.rs`: memory-fault handler reads/writes the pc from
+    `uc_mcontext.__gregs[0]` on riscv64 Linux.
+  - Flap unit tests: added the riscv64 arms to test-only `match architecture` (all 363+ tests pass on the host;
+    note: run them in debug, two `should_panic` tests rely on debug assertions).
+- Dev loop without a full build: build `flapc` natively, generate the Wasm layout with a tiny host program that
+  `#[path]`-includes `Libraries/LibWasm/Module/src/abi.rs` and prints `layout_constants()`, then
+  `flapc --arch riscv64 --object-format elf --profile wasm --enable-assertions --input .../interpreter.flap
+  --constants layout.conf --output wasm.S`, and assemble with `riscv64-linux-gnu-gcc -c` in the container.
+- More fixes needed to get Wasm running:
+  - `Libraries/LibWasm/JIT/src/stubs_none.rs`: the engine's `native` module (built whenever the interpreter is) needs
+    `NativeCall`, `trap_exit`, `entry_trampoline`, `runtime_adapter`; added as no-code stand-ins (the JIT is off on
+    riscv64, so the stubs are never made). `Stubs::trap_exit` gets `allow(dead_code)` off x86-64/AArch64.
+  - **GC primitive-storage cage 16 GiB → 128 GiB on riscv64** (`PrimitiveStorage.h` + mask in `LibJS/Rust/build.rs`):
+    with LibGC, Wasm memories are reserved *inside* the cage, and every memory32 reserves 8 GiB (4 GiB + 4 GiB
+    offset guard). 16 GiB = only one memory → "cannot allocate memory". 128 GiB cage + 1 GiB guard + 32 GiB GC heap
+    region = 161 GiB of the 256 GiB Sv39 user space; browser and all tests still start fine.
+  - Bug found by the spec tests and fixed: i64.ctz used t6 both as result and as scratch.
+- **Results on the VisionFive 2**:
+  - `bin/test-wasm /src/Libraries/LibWasm/Tests` (needs `LADYBIRD_SOURCE_DIR=/src`): **48 passed, 0 failed**
+    (38 skipped = spec parse tests whose fixtures are not generated).
+  - **WebAssembly spec testsuite** (generated on the laptop: `cargo install wasm-tools`, testsuite tarball of the commit
+    pinned in `Meta/CMake/wasm_spec_tests.cmake`, then `Meta/Generators/generate_libwasm_spec_test.sh` per `.wast` with
+    `SKIP_PRETTIER=true`; copied to `~/wasm-spec` on the board): **58020 passed, 129 failed** — *all* 129 failures are
+    "cannot allocate memory" in 10 files (align, align64, data, exports, exports0, memory_copy, memory_init,
+    memory_init64, simd_align, simd_load) that keep many 8 GiB memories alive at once. No wrong results: every
+    SIMD (simd_*), atomic, float and integer test that runs passes, so the v128 emulation is correct.
+  - Headless Ladybird with a page that instantiates a Wasm module: `add(40, 2) = 42`, `navigator.platform` =
+    `Linux riscv64`, `WebAssembly.validate(<simd module>)` = true.
+  - LibJS runtime tests unchanged (8506 passed, 3 expected failures, only `gc-moving-cells.js` = JIT API).
+- **Rust unit tests (`Tests/rust-tests.stamp`) build again** — the whole riscv64 build now succeeds (EXIT 0):
+  - `Tests/CMakeLists.txt`: without the JS JIT, the workspace tests run with `--no-default-features` (the only default
+    feature in the workspace is `jit`, which pulled libjs_jit in through libjs_rust, LibWeb bindings, the wasm
+    utility and the test crates); `--package libwasm_jit` only for x86_64/aarch64 targets (its tests and examples
+    run generated code); when cross-compiling, the test binaries link with
+    `-Wl,-rpath-link,<vcpkg>/lib` (a cross `ld` does not find libharfbuzz.so's DT_NEEDED libfreetype otherwise).
+  - `Libraries/LibJS/Rust/src/bytecode/mod.rs`: `native_disassembler` is only used by `dump` (not in tests) and by
+    its own x86-64 tests → left out of test builds on other architectures (dead-code error with `-Dwarnings`).
+  - `Libraries/LibWasm/Engine/src/runtime/jit.rs`: the test `code_goes_away_with_its_module` JIT-compiles a function
+    → only on x86_64/aarch64.
+  - Ran on the board: ak (71+71), libjs_rust (55), libwasm_engine (9), flapc (363), wasm_profile (30), assertions,
+    closures, operand_arrays, profiling: all pass. `interpreter_assembly` only fails because its snapshot files
+    (sources) are not on the board.
+- Remaining TODO / ideas:
+  - The 10 spec files above: memories of a test harness are not collected in time; on x86-64 the 4 TiB cage hides
+    this. Could make memory32 guard regions smaller on riscv64 with explicit bounds checks — not worth it now.
+  - `wasm_suspendable_calls` (JSPI): port `AK/Rust/src/secondary_stack.rs` to riscv64.
+  - Performance: v128 emulation is memory-based and slow; Zba/Zbb (U74 has them) for clz/ctz/cpop/zext.
+  - Before PRs: split into commits per library (Meta, LibGC, Flap backend, Flap Wasm, LibWasm, Tests), drop this file.
