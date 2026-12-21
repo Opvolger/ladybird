@@ -12,6 +12,10 @@
 #include <LibGC/PrimitiveStorage.h>
 #include <stdlib.h>
 
+#if ARCH(RISCV64)
+#    include <sys/mman.h>
+#endif
+
 extern "C" {
 GC_API FlatPtr js_primitive_storage_cage_base = 0;
 }
@@ -61,14 +65,45 @@ ErrorOr<void> PrimitiveStorage::ensure_cage()
     return m_allocator.ensure_cage();
 }
 
+#if ARCH(RISCV64)
+// NB: ak::address_space::address_space_is_small() in AK/Rust/src/address_space.rs answers the same question for the
+//     Rust side, the same way.
+static bool address_space_is_small()
+{
+    // Linux on RISC-V maps memory that nobody asked for at a particular address below 2^47 when the processor
+    // translates 48 bits or more (Sv48, Sv57), and below 2^38 when it translates 39 (see "Virtual Memory Layout on
+    // RISC-V Linux" in the kernel's documentation). New mappings go top down, so a fresh one is near the top.
+    auto* mapping = mmap(nullptr, PAGE_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (mapping == MAP_FAILED)
+        return true;
+    auto is_small = bit_cast<FlatPtr>(mapping) < (1ull << 38);
+    munmap(mapping, PAGE_SIZE);
+    return is_small;
+}
+#endif
+
+// The largest cage to try. RISC-V processors that translate 39-bit virtual addresses only (Sv39) leave user space
+// 256 GiB. The largest cage that fits there would leave too little room next to it for the work zones of the threads
+// that parse, compile regular expressions and compile JIT code, so there it is 64 GiB: that holds 8 WebAssembly
+// memory32 at once, each of which reserves 8 GiB for its guard region.
+static size_t default_largest_cage_size()
+{
+#if ARCH(RISCV64)
+    if (address_space_is_small())
+        return 64ull * GiB;
+#endif
+    return PrimitiveStorage::default_cage_size;
+}
+
 // LIBGC_PRIMITIVE_STORAGE_CAGE_GIB=<n> caps the cage at n GiB, rounded down to a power of two and up to the minimum, so
 // that tests can run with the smaller cage of a small address space.
 static size_t largest_cage_size()
 {
+    auto largest = default_largest_cage_size();
     char const* env = getenv("LIBGC_PRIMITIVE_STORAGE_CAGE_GIB");
     if (!env || !*env)
-        return PrimitiveStorage::default_cage_size;
-    auto gibibytes = clamp<u64>(strtoull(env, nullptr, 10), PrimitiveStorage::minimum_cage_size / GiB, PrimitiveStorage::default_cage_size / GiB);
+        return largest;
+    auto gibibytes = clamp<u64>(strtoull(env, nullptr, 10), PrimitiveStorage::minimum_cage_size / GiB, largest / GiB);
     return 1ull << (63 - count_leading_zeroes(gibibytes * GiB));
 }
 

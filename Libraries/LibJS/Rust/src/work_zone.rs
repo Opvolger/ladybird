@@ -20,6 +20,18 @@ use ak::Zone;
 /// used, and it is far above what the largest source takes.
 const LIMIT: usize = 1 << 34;
 
+/// The limit where user space is small (see `ak::address_space`): every thread that does this work has a zone, so
+/// these have to fit next to each other and next to the primitive storage cage.
+const LIMIT_IN_SMALL_ADDRESS_SPACE: usize = 1 << 32;
+
+fn limit() -> usize {
+    if ak::address_space::address_space_is_small() {
+        LIMIT_IN_SMALL_ADDRESS_SPACE
+    } else {
+        LIMIT
+    }
+}
+
 /// The most bytes of memory that the zone keeps for the next job, about what a tree of 2^16 nodes takes with the
 /// data of scope analysis. Nearly all jobs need less.
 const MAXIMUM_SPARE_SIZE: usize = 2 * 1024 * 1024;
@@ -33,7 +45,7 @@ thread_local! {
 pub(crate) fn with_work_zone<R>(job: impl for<'zone> FnOnce(&'zone Zone) -> R) -> R {
     let mut zone = SPARE_ZONE.take().unwrap_or_else(|| {
         ak::add_idle_thread_memory_release(release_idle_memory);
-        Zone::new(LIMIT, c"JS parse work")
+        Zone::new(limit(), c"JS parse work")
     });
     let mut size = 0;
     let result = zone.scope(|zone| {
