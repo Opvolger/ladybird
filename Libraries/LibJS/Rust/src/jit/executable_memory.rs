@@ -127,10 +127,25 @@ unsafe extern "C" {
     fn sys_icache_invalidate(start: *mut libc::c_void, length: libc::size_t);
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, all(target_os = "linux", target_arch = "riscv64"))))]
 unsafe extern "C" {
     /// The compiler runtime's instruction cache flush (a no-op on x86-64).
     fn __clear_cache(start: *mut libc::c_char, end: *mut libc::c_char);
+}
+
+// The instruction cache flush of glibc and musl on RISC-V, which the `riscv_flush_icache` system call makes reach every
+// hart (flags 0), so that threads on other cores fetch the new code too.
+#[cfg(all(target_os = "linux", target_arch = "riscv64"))]
+unsafe extern "C" {
+    fn __riscv_flush_icache(start: *mut libc::c_void, end: *mut libc::c_void, flags: libc::c_ulong) -> libc::c_int;
+}
+
+/// Makes the instructions in `[start, end)` visible to instruction fetches on every core.
+#[cfg(all(target_os = "linux", target_arch = "riscv64"))]
+unsafe fn __clear_cache(start: *mut libc::c_char, end: *mut libc::c_char) {
+    // SAFETY: The range is the caller's, and the system call only flushes caches.
+    let result = unsafe { __riscv_flush_icache(start.cast(), end.cast(), 0) };
+    assert_eq!(result, 0, "flushing the instruction cache failed");
 }
 
 struct Chunk {

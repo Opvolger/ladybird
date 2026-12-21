@@ -7,6 +7,7 @@
 #   Meta/riscv64/build.sh <cmd...>        # run a command in the container
 #
 # Output: Build/riscv64/ (CMake build), vcpkg in Build/vcpkg, caches in Build/caches.
+# ENABLE_JS_JIT=OFF Meta/riscv64/build.sh builds without the JavaScript JIT (on by default).
 set -e
 cd "$(dirname "$0")/../.."
 IMAGE=${IMAGE:-ladybird-riscv64}
@@ -51,7 +52,7 @@ run sh -c "
 		-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=/src/Meta/riscv64/riscv64-linux-gnu.cmake \
 		-DVCPKG_TARGET_TRIPLET=riscv64-linux-dynamic \
 		-DVCPKG_HOST_TRIPLET=x64-linux-dynamic \
-		-DLADYBIRD_BUILD_QT=ON \
-		-DENABLE_JS_JIT=OFF
+		-DLADYBIRD_BUILD_QT=ON
+	cmake -DENABLE_JS_JIT=${ENABLE_JS_JIT:-ON} Build/riscv64 > /dev/null
 	cmake --build Build/riscv64 -j $JOBS -- -k 0
 "

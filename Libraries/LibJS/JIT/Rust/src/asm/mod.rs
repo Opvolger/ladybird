@@ -4,16 +4,17 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! Machine code assemblers for x86-64 and AArch64, plus the portable
+//! Machine code assemblers for x86-64, AArch64 and RISC-V, plus the portable
 //! `MacroAssembler` that codegen targets.
 //!
-//! Both encoders are always compiled (they only produce bytes), so their tests
+//! All encoders are always compiled (they only produce bytes), so their tests
 //! run on any host. `MacroAssembler` is the one for the host architecture.
 
 pub mod aarch64;
 pub mod buffer;
 mod macro_assembler;
 pub mod relocation;
+pub mod riscv64;
 pub mod x86_64;
 
 pub use buffer::AsmError;
@@ -28,12 +29,16 @@ pub use macro_assembler::PortableMacroAssembler;
 pub type MacroAssembler = aarch64::MacroAssembler<'static>;
 #[cfg(target_arch = "x86_64")]
 pub type MacroAssembler = x86_64::MacroAssembler<'static>;
+#[cfg(target_arch = "riscv64")]
+pub type MacroAssembler = riscv64::MacroAssembler<'static>;
 
 pub mod disassembler;
-#[cfg(all(test, target_arch = "x86_64"))]
+#[cfg(all(test, any(target_arch = "x86_64", target_arch = "riscv64")))]
 pub(crate) mod executable_code;
 #[cfg(all(test, target_arch = "x86_64"))]
 mod execution_tests;
+#[cfg(all(test, target_arch = "riscv64"))]
+mod execution_tests_riscv64;
 #[cfg(test)]
 mod tests;
 
@@ -54,6 +59,7 @@ pub(crate) fn test_work() -> ak::Zone {
 pub enum Architecture {
     X86_64,
     AArch64,
+    Riscv64,
 }
 
 /// A general purpose register, by its hardware encoding.

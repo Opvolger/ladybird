@@ -956,7 +956,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         // many spills, the repeated saves and restores then fit signed byte displacements.
         let (saves, spills) = match M::ARCHITECTURE {
             Architecture::X86_64 => (after_dump + spill_bytes, after_dump),
-            Architecture::AArch64 => (after_dump, after_dump + saves_bytes),
+            Architecture::AArch64 | Architecture::Riscv64 => (after_dump, after_dump + saves_bytes),
         };
         let size = after_dump + saves_bytes + spill_bytes;
         self.locals = Locals {

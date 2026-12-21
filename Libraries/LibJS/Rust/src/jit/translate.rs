@@ -75,6 +75,14 @@ impl RegisterDump {
     #[cfg(target_arch = "aarch64")]
     const FRAME_POINTER: usize = 29;
 
+    #[cfg(target_arch = "riscv64")]
+    const GPR_COUNT: usize = 32;
+    #[cfg(target_arch = "riscv64")]
+    const FPR_COUNT: usize = 32;
+    /// s0.
+    #[cfg(target_arch = "riscv64")]
+    const FRAME_POINTER: usize = 8;
+
     /// Checks that the dump has room for every register exit stubs save, and the frame pointer where they save it.
     pub(super) fn assert_layout() {
         type MacroAssembler = libjs_jit::asm::MacroAssembler;

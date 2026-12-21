@@ -5,7 +5,7 @@
  */
 
 //! The portable interface codegen targets, implemented by
-//! `x86_64::MacroAssembler` and `aarch64::MacroAssembler`.
+//! `x86_64::MacroAssembler`, `aarch64::MacroAssembler` and `riscv64::MacroAssembler`.
 
 use super::Address;
 use super::Architecture;
@@ -105,6 +105,8 @@ impl JumpPatch {
 ///   operands are intact unless they alias `dst`.
 pub trait PortableMacroAssembler: Sized {
     const ARCHITECTURE: Architecture;
+    /// Whether floating point registers hold 16 bytes, for `load_imm128()` and `store128()`.
+    const HAS_VECTOR_FPRS: bool = true;
     /// Integer argument registers, in order.
     const ARGUMENT_GPRS: &'static [Gpr];
     /// Floating point argument registers, in order.

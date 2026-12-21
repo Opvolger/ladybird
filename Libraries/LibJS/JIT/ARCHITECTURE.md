@@ -473,7 +473,7 @@ unreachable. Each one keeps the graph valid (`passes/verify.rs`), and IR tests i
 Every node declares what its lowering needs in `codegen::lowering_info()`, one exhaustive match next
 to the lowerings: where each input must be (a register, a register of the calling convention, a
 register or an immediate constant, the register the target shifts by
-(`RegisterSet::shift_amount_gpr`, RCX on x86-64, any register on AArch64) or an immediate constant,
+(`RegisterSet::shift_amount_gpr`, RCX on x86-64, any register on AArch64 and RISC-V) or an immediate constant,
 or anywhere, its stack slot included), where its output goes (a register or the return register),
 how many temps it takes (with a comment saying what each is for), what its code clobbers beyond
 those (nothing; the caller-saved registers that hold no value living across it, for nodes whose out
@@ -506,7 +506,7 @@ stub, cache probes, the allocation contract, the entry and exit stubs.
 
 ### 8.1 The calling convention of JIT code
 
-JIT code uses the System V calling convention on every x86-64 target and AAPCS64 on AArch64, which
+JIT code uses the System V calling convention on every x86-64 target, AAPCS64 on AArch64 and LP64D on RISC-V, which
 keeps code generation the same across operating systems. Windows x86-64 is the one target where
 that is not what the platform uses, so everything that crosses into or out of JIT code says so
 explicitly:
@@ -658,7 +658,7 @@ How to build without the JIT, and how to turn it off and tune it at run time.
 ### 13.1 Building without the JIT
 
 The `ENABLE_JS_JIT` CMake option builds the JIT. It is on by default on x86-64 and AArch64 Linux and
-macOS and on x86-64 Windows, the platforms the JIT generates code for, and off elsewhere. To build
+macOS, on x86-64 Windows and on RISC-V (riscv64) Linux, the platforms the JIT generates code for, and off elsewhere. To build
 without it:
 
 ```bash
