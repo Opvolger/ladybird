@@ -15,6 +15,9 @@ builds on the board, no builds under QEMU emulation), then run it on a RISC-V bo
 - Branch **`feature/risc-v-support`**, created 2026-12-07 from `upstream/master` `f83486e032c`
   (2026-12-07). Local `master` was a year old (`f34361950c`, 2025-10-23) and was not used; on 2026-12-08 it and
   `origin/master` were fast-forwarded to `upstream/master` (`a30de80282f`).
+- **`feature/risc-v-support-rebased`** (2026-12-22): the same commits rebased onto `upstream/master` `1ea9a5736a9`
+  (2026-12-21), see the progress log. `feature/risc-v-support` was left as it was (`b14aa39ceaa`) until the user
+  decides to replace it (needs a force push).
 - Remotes: `origin` = `git@github.com:Opvolger/ladybird.git` (fork), `upstream` =
   `https://github.com/LadybirdBrowser/ladybird.git` (added 2026-12-07).
 - Old attempt: `origin/riscv64_linux_build` (2025-09, native build on an OrangePi RV2 / Ubuntu).
@@ -517,3 +520,54 @@ Steps:
   - Measure again (bench.js; mind `k0s` on the board taking CPU) and run test-js-runtime.
 - The Zba JIT change is committed ("LibJS: Use the Zba extension in the JIT's RISC-V code where it exists"); the
   board runs that build.
+
+### 2026-12-21/22 — rebased onto upstream/master `1ea9a5736a9`
+- Branch `feature/risc-v-support-rebased` (14 commits). Conflicts and what upstream changed under us:
+  - **Primitive storage cage:** upstream now sizes the cage itself (halving from 4 TiB down to 16 GiB, 32 GiB guard,
+    `LIBGC_PRIMITIVE_STORAGE_CAGE_GIB`) and masks with what it reserved (`asm_cage_offset_mask`; AArch64 pins it in
+    x23). Our riscv64 cage `#if`, the build-time mask and the Flap folding were dropped; what is left is a smaller
+    *largest* size on Sv39 (64 GiB, `default_largest_cage_size()` in `LibGC/PrimitiveStorage.cpp`). Flap riscv64 now
+    pins the mask in s10 (where the boolean tag was; upstream removed that pinned constant).
+  - **LibWebView:** upstream fixed the GPU probe timeout itself; our commit is now only `"PVR_"` in the GPU env prefixes.
+  - **JS JIT trait:** upstream removed unused operations (`jump_absolute`, 64-bit neg/not/shifts, overflow branches,
+    ...) and added others; the riscv64 macro assembler follows (new: `count_leading_zeros32`, `byte_swap32/64`,
+    `branch_test8_memory`, `branch32_memory`, float-bit moves, `trunc_double`, `round_double_to_float/half`, encoders
+    `fmv.x.w`/`fmv.w.x`). `execution_tests_riscv64.rs` regenerated from upstream's `execution_tests.rs`.
+  - **Flap Tag branches** need one scratch now (upstream `ec7f1135c16`); riscv64 takes the tag immediate in the reserved
+    t6. New host test `compiles_the_interpreter_for_riscv64`, because riscv64 has no snapshot and takes its contracts
+    from AArch64.
+  - **WebAssembly stack walk** (upstream `91fd3118250`): the wasm interpreter needs a `.Lbody` label at the end of its
+    entry point (link error `undefined reference to .Lbody` otherwise); test `defines_the_start_of_the_body_on_riscv64`.
+  - **libwasm_jit:** `codegen::none::generate` (used on riscv64) takes the new `options` argument.
+- Build environment (not in git): `Build/vcpkg` had to move to the new baseline (`git checkout 50148a28eff`, then
+  `rm Build/vcpkg/vcpkg` so it bootstraps again). The x64 **host** qtbase then failed (`xcb` test linked against
+  `/usr/lib/riscv64-linux-gnu/libxcb-cursor.so`): `Meta/riscv64/riscv64-linux-gnu.cmake` set `PKG_CONFIG_LIBDIR`
+  in the environment, and vcpkg includes the chainload toolchain *before* it installs the manifest, so every port,
+  host ones too, inherited it. Now the toolchain sets `PKG_CONFIG_EXECUTABLE` to Debian's
+  `riscv64-linux-gnu-pkg-config` instead (the riscv64 triplet still sets the variable for riscv64 ports). In an
+  existing build dir remove the cached `PKG_CONFIG_EXECUTABLE` (it pointed at vcpkg's x64 pkgconf).
+- Tests: host libjs_jit 432/432, flapc all pass. Board (JIT on): `test-js-runtime` **10139 passed, 3 expected
+  failures, 0 failed** (2487 suites, 7m47s).
+- bench.js on the board, old build (`b14aa39ceaa`) and rebased build right after each other, ms, same checksums:
+
+  | workload      | old  | rebased |
+  |---------------|-----:|--------:|
+  | int-loop      |  439 |     439 |
+  | fib           |  118 |     110 |
+  | float-math    |  573 |     572 |
+  | array-sum     |  977 |     903 |
+  | typed-array   |  514 |     504 |
+  | objects       |  464 |     478 |
+  | property-poly |  512 |     503 |
+  | closures      | 1012 |     439 |
+  | string-build  |  205 |     162 |
+  | sort          | 4429 |    2878 |
+  | nbody         | 1116 |    1128 |
+
+  (closures, sort and string-build gain from upstream's runtime work.)
+- GUI on the board (Plasma Wayland, `~/run-ladybird.sh`): tweakers.net renders completely within a minute; youtube.com
+  home page (thumbnails, avatars) within 2 minutes; a watch page (Big Buck Bunny) loads with player, comments and
+  recommendations behind YouTube's consent dialog (playback not tried: no way to click over ssh). No crashes or
+  sandbox violations in the logs. The old build stays on the board in `~/ladybird/Build/riscv64-b14aa39ceaa` (run it
+  with `LD_LIBRARY_PATH=$O/lib:$O/vcpkg_installed/riscv64-linux-dynamic/lib`, since the RUNPATH points at
+  `/src/Build/riscv64`).
